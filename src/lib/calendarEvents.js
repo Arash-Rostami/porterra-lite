@@ -6,13 +6,16 @@ const pad2 = (n) => String(n).padStart(2, '0');
 
 export const isoOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 
-export function buildDayIndex(records, reminders, agent) {
+export function buildDayIndex(records, reminders, agent, extra = []) {
   const days = new Map();
   const day = (iso) => {
     let d = days.get(iso);
-    if (!d) days.set(iso, (d = { reminders: [], calls: [] }));
+    if (!d) days.set(iso, (d = { reminders: [], calls: [], extra: [] }));
     return d;
   };
+  for (const e of extra) {
+    if (e.date && matchesFilter(e.owner, agent)) day(e.date).extra.push(e);
+  }
   for (const rm of reminders) {
     if (rm.done || !rm.dueDate || !matchesFilter(rm.forAgent, agent)) continue;
     day(rm.dueDate).reminders.push(rm);

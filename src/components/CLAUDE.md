@@ -11,6 +11,7 @@ top-level folder unless it's genuinely a new feature with its own route.
 
 - New feature folders follow the same rule: `calendar/` ↔ `/calendar` (`CalendarPanel.jsx`),
   `messages/` ↔ `/messages` (`MessengerPanel.jsx`), `inquiries/` ↔ `/inquiries` (`QuotesPanel.jsx`, a table).
+- **`documents/`** ↔ `/documents/*` (see `../app/CLAUDE.md`): `DocumentsDashboard`, `ProformasPanel`, `ProformaFormModal` (+ `ProformaPayments`, `ProformaBols`, `ProformaOpener`), `ConsigneesPanel`/`ConsigneeFormModal`, `IssuersPanel`/`IssuerFormModal`, `AttachmentField` (single-file upload with `onBusy`), `CustomersPanel`, `ProformaReport`, `DocumentsCalendar`, `TariffPanel`, `ShippingMap`/`MapCanvas`, `AssistantPanel`, `DocSettingsModal`, `ChartCard`, and the print set `DocumentSheet`/`DocumentToolbar`/`DocumentPicker`. `hooks.js`: `useRemoteList(initial, fetcher, params)` — debounced server-side list returning `{data, failed, stale, retry, refresh}` (render a retry row on `failed`, treat `stale` data as outdated, e.g. disable export); `useSearchHits(fetcher, text, enabled)` — debounced typeahead hits; `findConsignees`/`findProducts` fetchers.
 - **`ui/`** — generic, feature-agnostic building blocks used across multiple
   features: `Modal.jsx`, `Dropdown.jsx`, `DateField.jsx`, `Icon.jsx`,
   `Pagination.jsx`, `ConfirmDialog.jsx`, `Toast.jsx`, `PhoneLink.jsx`,
@@ -18,9 +19,10 @@ top-level folder unless it's genuinely a new feature with its own route.
   has no knowledge of a specific feature's data shape.
 - **`layout/`** — the app chrome, mounted once regardless of route:
   `AppShell.jsx` (auth-gate + shell), `Sidebar.jsx`, `Header.jsx`,
-  `Footer.jsx`, `UserMenu.jsx`, `ThemeToggle.jsx`, `SyncButton.jsx`,
+  `Footer.jsx`, `UserMenu.jsx`, `ThemeToggle.jsx`, `PalettePicker.jsx` (colour palette dots menu, see `../app/CLAUDE.md`), `SyncButton.jsx`,
   `NotificationsBell.jsx`, `BootLoader.jsx`, `DateTime.jsx`,
-  `LastUpdatedLabel.jsx`.
+  `LastUpdatedLabel.jsx`, `WorkspaceChooser.jsx` (the `/` picker for users with both workspaces).
+  `NotificationsBell` in the Documents view (`Utils.inDocsView`) lists only the caller's own reminders (matched on `agentCode`, `ref` reminders included), refreshes notifications + reminders when opened (`refreshNotifications(true)`), drops the CRM-only «latest comment» section, and a `proforma` notification opens `/documents/proformas/<id>` in any view.
 
 No business logic lives in any component — components call plain functions
 from `../lib/*.js` and render the result (`../lib/CLAUDE.md`'s rule: "None of
@@ -58,6 +60,36 @@ almost certainly belongs in `src/lib/` instead, likely already exists there.
   adding a new labeled action button.
 - **`ui/ConfirmDialog.jsx`** (backed by `../lib/confirm.js`) — the only
   confirm pattern; never use the native `confirm()`.
+
+## Optional props added to shared components for Documents
+
+All additive — omitted, the CRM behaviour is unchanged. Reuse them before forking a component.
+
+- `ui/Dropdown`, `ui/DateField` — `disabled`. `ui/CompanySuggest` — `showCount={false}` hides the «N رکورد» count.
+- `dashboard/KpiCards` — `items` (replaces the computed CRM cards) + `onSelectKpi`; a card without `onClick` renders as a plain `div`, not a button. `dashboard/DashboardFilters` — `options`, `placeholder`, `actions` (custom pickers/buttons), `extraActive` (keeps the clear-filter button visible while filters held outside the component, e.g. the issuer/currency pickers, are set).
+- `reports/ReportBuilder` — `columns`, `filters`, `onFilters`, `exportName`, `exportDisabled` (server-driven report: the parent owns the rows). A column may carry `raw(row, calendar)` — its return value (a number) is written to the Excel cell instead of the `value` text.
+- `calendar/CalendarPanel` — `extraEvents` + `onOpenExtra` (non-reminder events), `onRange` (visible range callback), `agentOptions`, `legend`, and the reminder form hooks `reminderForm`, `onOpenReminder`, `reminderSubject`, `onSubmitReminder`.
+- `customer/CompanyActivityTabs` — `feed`, `onAddComment`, `refId`, `agentOptions` (a proforma's comment feed and reminders instead of a company's).
+
+- `ui/Modal` — the close button carries `aria-label="بستن"`. `documents/AttachmentField` — `span` prop (default `' -span3'`, the `crm-field` span class) and the `crm-attach*` classes (`crm-attach`, `-input` visually hidden file input, `-name`, `-preview`). `dashboard/KpiCards` — an item may carry `selected` (adds `-selected`).
+
+## Documents screens follow the CRM table contract
+
+`ProformasPanel`, `ConsigneesPanel`, `IssuersPanel`, `CustomersPanel`, `TariffPanel`, `ShippingMap` and `ProformaReport` share one list shape (not every screen has every part):
+
+- Standard `crm-table` inside `crm-table-wrap` + shared `Pagination` with the per-page selector (default 20).
+- Sortable `<th onClick>` headers (▲/▼ when active, `ArrowsUpDownIcon` with `crm-sort-hint-icon` otherwise).
+- Multi-select `Dropdown`s for filters, `DateField` ranges, a count chip in the title row.
+- An icon-only clear-filter button (`crm-suggest-clear-mini` + `TrashIcon`) shown whenever any filter or search is active, resetting all of them.
+- `crm-export-btn` + `DownloadIcon` for Excel export (`ShippingMap` has none).
+- Detail views open in a `Modal` (never replace the page section) with a ghost «بستن» footer.
+- Column positions: the shared mobile rule in `globals.css` hides columns 4, 5, 9 and 10, so essential columns must stay out of those positions.
+
+`layout/WorkspaceChooser` (`/` for both-access users): theme-aware logo, «سلام، {name}» greeting, two workspace cards (`UsersIcon` CRM / `DocumentIcon` Documents) with tags from `WORKSPACES[].tags`, a «آخرین استفاده» badge on the last-used one, `ArrowLeftIcon` enter line, and a «خروج از حساب» sign-out button; classes `crm-ws*`.
+
+## React Compiler gotcha — nullable state read inside a handler
+
+`reactCompiler` is on. A handler that reads a property of nullable state unconditionally (`const editing = modal.consignee;` at the top of `handleSubmit`, `editor.bol`) makes the compiler read that property **during render**, so the page crashes with «Cannot read properties of null» while no dialog is open (and `documents/error.js` then shows its generic «پایگاه داده در دسترس نیست» text). Always write `modal?.consignee` / `editor?.bol` in handlers; reads inside `{modal && …}` are fine.
 
 ## Visual conventions live one directory up
 

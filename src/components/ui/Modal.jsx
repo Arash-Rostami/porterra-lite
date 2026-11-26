@@ -32,7 +32,7 @@ export default function Modal({ open, onClose, title, description, width = '3xl'
             <div className="crm-modal-title">{title}</div>
             {description && <div className="crm-modal-description">{description}</div>}
           </div>
-          <button type="button" className="crm-modal-close" onClick={onClose}><XIcon /></button>
+          <button type="button" className="crm-modal-close" aria-label="بستن" onClick={onClose}><XIcon /></button>
         </div>
         <div className="crm-modal-body">{children}</div>
         {actions && <div className="crm-modal-actions">{actions}</div>}

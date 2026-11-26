@@ -12,7 +12,7 @@ export const POST = handle(async (req) => {
     await tryOp('createCategory', { category });
   } catch (err) {
     if (err && err.code === 'ER_DUP_ENTRY') {
-      const dup = new Error('این دسته‌بندی قبلاً ثبت شده');
+      const dup = new Error(category.name.trim() === 'اسناد' ? 'این نام رزرو شده است' : 'این دسته‌بندی قبلاً ثبت شده');
       dup.code = 'VALIDATION';
       throw dup;
     }

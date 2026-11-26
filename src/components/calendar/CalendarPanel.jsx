@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Dropdown from '../ui/Dropdown.jsx';
 import DateField from '../ui/DateField.jsx';
 import CompanySuggest from '../ui/CompanySuggest.jsx';
@@ -15,6 +15,7 @@ const VIEWS = [{ key: 'month', label: 'ماه' }, { key: 'week', label: 'هفت�
 const DOW = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
 const MAX_CHIPS = 2;
 const MAX_DAY_CALLS = 50;
+const NO_EXTRA = [];
 
 function titleOf(cursor, view, jalali) {
   const [jy, jm, jd] = gregorianToJalali(cursor.getFullYear(), cursor.getMonth() + 1, cursor.getDate());
@@ -22,7 +23,7 @@ function titleOf(cursor, view, jalali) {
   return view === 'day' ? `${jalali ? jd : cursor.getDate()} ${base}` : base;
 }
 
-export default function CalendarPanel({ records, reminders }) {
+export default function CalendarPanel({ records, reminders, extraEvents = NO_EXTRA, onOpenExtra, onRange, agentOptions, legend, reminderForm = true, onOpenReminder, reminderSubject, onSubmitReminder }) {
   const calendar = useUiStore((u) => u.calendar);
   const currentUser = useStore((s) => s.currentUser);
   const jalali = calendar === 'jalali';
@@ -32,10 +33,14 @@ export default function CalendarPanel({ records, reminders }) {
   const [selected, setSelected] = useState(() => isoOf(new Date()));
   const [form, setForm] = useState({ company: '', time: '', text: '', date: '' });
 
-  const index = useMemo(() => buildDayIndex(records, reminders, agent), [records, reminders, agent]);
+  const index = useMemo(() => buildDayIndex(records, reminders, agent, extraEvents), [records, reminders, agent, extraEvents]);
   const period = useMemo(() => periodOf(cursor, view, jalali), [cursor, view, jalali]);
   const todayIso = isoOf(new Date());
-  const day = index.get(selected) || { reminders: [], calls: [] };
+  const day = index.get(selected) || { reminders: [], calls: [], extra: [] };
+
+  useEffect(() => {
+    if (onRange) onRange(isoOf(period.cells[0]), isoOf(period.cells[period.cells.length - 1]));
+  }, [period]);
 
   function openCompany(name) {
     const rec = records.find((r) => custKey(r.company) === custKey(name));
@@ -48,7 +53,11 @@ export default function CalendarPanel({ records, reminders }) {
     setSelected(isoOf(next));
   }
 
-  function submitReminder() {
+  async function submitReminder() {
+    if (onSubmitReminder) {
+      if (await onSubmitReminder(form, { selected, agent })) setForm({ company: '', time: '', text: '', date: '' });
+      return;
+    }
     const company = form.company.trim();
     if (!company || !records.some((r) => custKey(r.company) === custKey(company))) { toast('شرکت را از فهرست شرکت‌ها انتخاب کنید'); return; }
     const dueDate = form.date || selected;
@@ -68,14 +77,14 @@ export default function CalendarPanel({ records, reminders }) {
 
   return (
     <>
-    <div className="crm-section">
+    {reminderForm && <div className="crm-section">
       <div className="crm-section-title-row">
         <div className="crm-section-title">افزودن یادآوری</div>
         <span className="crm-reminder-meta">پیش‌فرض تاریخ: {formatDisplayDate(selected.split('-').reverse().join('.'), calendar)}</span>
       </div>
       <div className="crm-reminder-block -visible">
         <div className="crm-reminder-fields">
-          <div className="crm-field"><label>شرکت</label><CompanySuggest records={records} className="crm-input" value={form.company} onChange={(v) => setForm({ ...form, company: v })} placeholder="نام شرکت را جستجو کنید" /></div>
+          <div className="crm-field"><label>{reminderSubject?.label || 'شرکت'}</label><CompanySuggest records={reminderSubject ? reminderSubject.records : records} showCount={!reminderSubject} className="crm-input" value={form.company} onChange={(v) => { setForm({ ...form, company: v }); reminderSubject?.onChange?.(v); }} placeholder={reminderSubject?.placeholder || 'نام شرکت را جستجو کنید'} /></div>
           <div className="crm-field"><label>تاریخ</label><DateField className="crm-input crm-mono" value={form.date} onChange={(v) => setForm({ ...form, date: v })} /></div>
           <div className="crm-field"><label>ساعت</label><input type="time" className="crm-input crm-mono" value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} /></div>
           <div className="crm-field"><label>متن یادآوری</label><input type="text" className="crm-input" value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') submitReminder(); }} placeholder="مثلاً: پیگیری قیمت" /></div>
@@ -84,7 +93,7 @@ export default function CalendarPanel({ records, reminders }) {
           <button type="button" className="crm-btn-primary" onClick={submitReminder}><PlusIcon />ثبت یادآوری</button>
         </div>
       </div>
-    </div>
+    </div>}
 
     <div className="crm-section">
       <div className="crm-section-title-row">
@@ -99,8 +108,8 @@ export default function CalendarPanel({ records, reminders }) {
         <button type="button" className="crm-btn-ghost" onClick={() => go(stepCursor(cursor, view, jalali, -1))}>قبلی</button>
         <button type="button" className="crm-btn-ghost" onClick={() => go(new Date())}>امروز</button>
         <button type="button" className="crm-btn-ghost" onClick={() => go(stepCursor(cursor, view, jalali, 1))}>بعدی</button>
-        <Dropdown multiple value={agent} onChange={setAgent} options={scopedCoordOptions(currentUser)} placeholder="همه کارشناسان" />
-        <span className="crm-cal-legend"><span className="crm-status-badge -warn">یادآوری</span> <span className="crm-status-badge -progress">تماس</span></span>
+        <Dropdown multiple value={agent} onChange={setAgent} options={agentOptions || scopedCoordOptions(currentUser)} placeholder="همه کارشناسان" />
+        <span className="crm-cal-legend"><span className="crm-status-badge -warn">یادآوری</span>{!legend && <> <span className="crm-status-badge -progress">تماس</span></>}{legend && legend.map((l) => <span key={l.label}> <span className={`crm-status-badge ${l.tone}`}>{l.label}</span></span>)}</span>
       </div>
 
       <div className={`crm-cal-grid${view === 'day' ? ' -day' : ''}`}>
@@ -116,13 +125,14 @@ export default function CalendarPanel({ records, reminders }) {
               role="button"
               tabIndex={0}
               aria-pressed={iso === selected}
-              aria-label={`${formatDisplayDate(iso.split('-').reverse().join('.'), calendar)} — ${((ev && ev.reminders.length + ev.calls.length) || 0).toLocaleString('en-US')} رویداد`}
+              aria-label={`${formatDisplayDate(iso.split('-').reverse().join('.'), calendar)} — ${((ev && ev.reminders.length + ev.calls.length + ev.extra.length) || 0).toLocaleString('en-US')} رویداد`}
               onClick={() => setSelected(iso)}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(iso); } }}
             >
               <div className="crm-cal-day">{cellLabel(date, jalali)}</div>
               {ev && ev.reminders.slice(0, MAX_CHIPS).map((rm) => <div key={rm.id} className="crm-status-badge -warn crm-cal-chip">{rm.company || rm.text}</div>)}
-              {ev && ev.reminders.length > MAX_CHIPS && <div className="crm-cal-more">+{(ev.reminders.length - MAX_CHIPS).toLocaleString('en-US')}</div>}
+              {ev && ev.extra.slice(0, Math.max(0, MAX_CHIPS - ev.reminders.length)).map((x) => <div key={x.id} className={`crm-status-badge ${x.tone} crm-cal-chip`}>{x.title}</div>)}
+              {ev && ev.reminders.length + ev.extra.length > MAX_CHIPS && <div className="crm-cal-more">+{(ev.reminders.length + ev.extra.length - MAX_CHIPS).toLocaleString('en-US')}</div>}
               {ev && ev.calls.length > 0 && <div className="crm-status-badge -progress crm-cal-chip">{ev.calls.length.toLocaleString('en-US')} تماس</div>}
             </div>
           );
@@ -132,9 +142,15 @@ export default function CalendarPanel({ records, reminders }) {
       <div className="crm-profile-block">
         <div className="crm-profile-block-head"><div className="crm-profile-block-title">{formatDisplayDate(selected.split('-').reverse().join('.'), calendar)}</div></div>
         <div className="crm-reminders-list">
-          {!day.reminders.length && !day.calls.length && <div className="crm-feed-empty">رویدادی برای این روز نیست</div>}
+          {!day.reminders.length && !day.calls.length && !day.extra.length && <div className="crm-feed-empty">رویدادی برای این روز نیست</div>}
+          {day.extra.map((x) => (
+            <div className="crm-reminder-row crm-cal-event" key={x.id} role="button" tabIndex={0} onClick={() => onOpenExtra?.(x)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenExtra?.(x); } }}>
+              <div className="crm-reminder-main"><b>{x.title}</b></div>
+              {x.sub && <span className="crm-reminder-meta">{x.sub}</span>}
+            </div>
+          ))}
           {day.reminders.map((rm) => (
-            <div className="crm-reminder-row crm-cal-event" key={rm.id} role="button" tabIndex={0} onClick={() => openCompany(rm.company)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCompany(rm.company); } }}>
+            <div className="crm-reminder-row crm-cal-event" key={rm.id} role="button" tabIndex={0} onClick={() => (onOpenReminder || openCompany)(onOpenReminder ? rm : rm.company)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (onOpenReminder || openCompany)(onOpenReminder ? rm : rm.company); } }}>
               <div className="crm-reminder-main"><b>{rm.company}</b>{rm.text && <div className="crm-reminder-text">{rm.text}</div>}</div>
               <span className="crm-reminder-meta">{rm.dueTime || ''}{rm.forAgent ? ' — ' + coordLabel(rm.forAgent) : ''}</span>
             </div>

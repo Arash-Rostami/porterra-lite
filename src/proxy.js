@@ -17,12 +17,14 @@ export async function proxy(req) {
     url.pathname = '/login';
     return framed(NextResponse.redirect(url));
   }
-  if (session && isLogin) {
+  if (session && isLogin && !req.nextUrl.searchParams.has('expired')) {
     const url = req.nextUrl.clone();
-    url.pathname = '/dashboard';
+    url.pathname = '/';
     return framed(NextResponse.redirect(url));
   }
-  return framed(NextResponse.next());
+  const res = framed(NextResponse.next());
+  if (pathname.startsWith('/documents/') && pathname.endsWith('.json')) res.headers.set('Cache-Control', 'private, max-age=86400');
+  return res;
 }
 
 export const config = {

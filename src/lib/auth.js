@@ -4,6 +4,7 @@ import { SESSION_COOKIE_NAME, createSessionToken, readSessionToken } from './cry
 import { isConnError } from './db.js';
 import { getUserById } from './queries.js';
 import { rowToUser } from './mappers.js';
+import Utils from './utils.js';
 
 const loadActiveUser = cache(async (userId) => {
   const row = await getUserById(userId);
@@ -28,15 +29,17 @@ export async function getSessionUser() {
         agentCode: payload.agentCode ?? null,
         department: payload.department ?? null,
         role: payload.role,
+        access: payload.access ?? 'crm',
       };
     }
     throw err;
   }
 }
 
-export async function requireUser() {
+export async function requireUser(workspace = 'crm') {
   const user = await getSessionUser();
   if (!user) throw new Error('UNAUTHORIZED');
+  if (!Utils.hasAccess(user, workspace)) throw Object.assign(new Error('VALIDATION: دسترسی شما به این میزکار فعال نیست'), { code: 'VALIDATION' });
   return user;
 }
 

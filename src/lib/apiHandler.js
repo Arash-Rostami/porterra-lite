@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 
+export const queryOf = (req) => Object.fromEntries([...req.nextUrl.searchParams].filter(([, v]) => v !== ''));
+
 export function handle(fn) {
   return async (req, ctx) => {
     try {

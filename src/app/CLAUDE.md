@@ -17,21 +17,33 @@ cookie — role/department scoping is enforced server-side per-route, see
 
 | Route | Renders | Notes |
 |---|---|---|
-| `/` | — | Redirects to `/dashboard`. |
+| `/` | `WorkspaceChooser` (`page.js` is a server component) | No session → `/login?expired=1`; one allowed workspace → redirect to it (`/dashboard` or `/documents`); both → the chooser. Login and SSO land here. |
 | `/login` | login form | No `Sidebar`/`Header` — `AppShell.jsx` early-returns for this path. |
 | `/dashboard` | `KpiCards`, `FunnelChart`, `TrendChart`, `DailyAgentChart`, … | KPI/analytics home; data via `computeKpis`/`computeFunnelStages`/etc. (`../lib/analytics.js`). |
 | `/leads` | `AddLeadForm`, `LeadFilters`, `LeadTable` | One row per **company** (lead = company that is not a customer; `leadList` in `../lib/companies.js`) — filters (incl. temperature, URL-mirrored), search, manual order, import/export. `LeadTable` takes a `segment` prop and builds its own rows, so the page-narrowed `records` prop is only used for suggestions/import. |
 | `/customers` | `AddLeadForm`, `LeadFilters`, `LeadTable` | Same components as `/leads` with `segment="customer"` (customer = company with a converted row or a won quote) — if you're asked to change one, check whether the other needs the same change. |
 | `/company-report` | company/customer profile report | Smart search + full stats + timeline + monthly chart, keyed by normalized company name (`custKey`, `../lib/store.js`). Below the stats/chart, a `.crm-modal-tabs` strip (same shared tabs as `LeadProfileModal`, via `CompanyActivityTabs.jsx`) switches between تاریخچه تماس‌ها (the pre-existing history list, now tab-gated), تاریخچه تغییرات, مکاتبات, and یادآوری‌ها — so a company's full activity is visible here without opening any individual lead's profile modal. With no company selected it shows the **company list with a product filter**: a multi-select `Dropdown` (known products + «نامشخص»), a top-10 products-by-calls bar chart (click a bar = toggle that product filter), and per company a stacked bar + «محصول (تعداد)» text built by `../lib/productStats.js` (no chart library — CSS bars). Totals reflect only the viewer's scoped records (agents see their own companies). |
 | `/calendar` | `CalendarPanel` | Month / week / day calendar (Saturday-first, follows the Jalali/Gregorian header toggle, agent filter via `scopedCoordOptions`). Reminders (`-warn` chips, max 2 per cell then «+N») and calls (one `-progress` «N تماس» chip per day, not one per call) come from data already in the store through `../lib/calendarEvents.js`'s `buildDayIndex` — no server work. Clicking a day lists its reminders/calls (click = open the lead profile; the call list is capped at 50 with a «+N» line) and, in its own «افزودن یادآوری» panel on top of the calendar (a separate `.crm-section`, not inside the day's panel; labeled fields شرکت/تاریخ/ساعت/متن, Enter in the text field submits, the heading shows the selected day as the default date), a form to add a reminder (paired with a changelog entry, per the reminder rule in `../lib/CLAUDE.md`). The reminder's `forAgent` is the single agent picked in the filter, else the user's own `agentCode`; admin/developer must pick one (a reminder with no owner would vanish from agent payloads). Previous/next/today move the details panel's selected day together with the grid. |
-| `/messages` | `MessengerPanel` | Minimal internal messenger, phase 1: ONE public channel, polled every 20 s only while the tab is visible. `@name` chips insert a mention (server turns `@displayName`/`@username` into a `mention` notification → the bell links to `/messages`). Each message has «انتقال به مکاتبات سرنخ», which copies it into a company's correspondence as a normal comment. No DMs, files or voice. |
+| `/messages` | `MessengerPanel` | **Shared route** (any workspace; a user without CRM access gets the Documents shell, `Utils.inDocsView`). Minimal internal messenger, phase 1: ONE public channel, polled every 20 s only while the tab is visible. `@name` chips insert a mention (server turns `@displayName`/`@username` into a `mention` notification → the bell links to `/messages`). Each message has «انتقال به مکاتبات سرنخ», which copies it into a company's correspondence as a normal comment. No DMs, files or voice. |
 | `/agents` | `AgentsPanel`, `AgentReport` | Per-agent chips + profile modal (`AgentProfileModal`) with full stat breakdown; `AgentReport` adds per-agent summary cards whose status/quote rows are links — the three status rows call `applyLeadFilter({coordinator:[agent], status})` and open `/leads`, so their number equals the list; the three quote rows open `/inquiries`, whose `QuotesPanel` honours the same agent/date filters (with a clearable «فیلتر فعال» pill), so those numbers match too. Counts are company-level except «تماس» (rows with a date/result/note) and the quote rows (call-level). |
 | `/inquiries` | `QuotesPanel` | Open-quotes workflow — the 3-stage quote lifecycle (`../lib/CLAUDE.md`'s `filters.js`/`store.js` sections document it in full). The list is a **table** (company, product, status — «در انتظار اعلام قیمت» / «در انتظار جواب مشتری» / result badge —, date, price, duration), paginated 15 per page; the pool is every row with `result === 'در حال استعلام'` or a `quoteResult`, narrowed by the shared `ui.filters` agent/date range (a «فیلتر فعال» pill with a clear button shows when one is set, so the dashboard/agent-card counts equal this list). The detail modal shows price date, result date, duration, and the failure reason **only when the result is «ناموفق»**. |
 | `/suggestions` | `ReminderBanner`, `CommentBanner`, `SuggestionsPanel`, `RemindersList` | "Who to call today" engine (`../lib/suggestions.js`) + reminders. |
 | `/report-builder` | `ReportBuilder` | Column-picker + filter + Excel export, custom report. Priority and last-price columns were removed; «قیمت استعلام» (`quotePrice`) replaces the price column. Lead Excel export/import/template carry no price or priority either; the export adds «دما» and «تعداد تماس». |
 | `/products` | `ProductsPanel`, `ProductFormModal` | Product CRUD (admin/developer only for edit/delete — see `requireElevated` in `../lib/CLAUDE.md`). |
 | `/categories` | `CategoriesPanel`, `CategoryFormModal` | 1:1 structural clone of `/products` — same CRUD + card/table pattern. |
-| `/users` | `UsersPanel`, `UserFormModal` | User CRUD, `requireElevated`-gated (manager has no create/edit/delete rights over users). |
+| `/users` | `UsersPanel`, `UserFormModal` | User CRUD, `requireElevated`-gated (manager has no create/edit/delete rights over users). Includes «دسترسی به میزکار» (`access`). |
+| `/documents` | `DocumentsDashboard` | Documents home: KPI cards («کار فوری» etc.; cards without a click target are plain divs; the «کار فوری» list is sorted by lateness and ends with «N مورد دیگر»), aging/trend charts, issuer/currency/expert filters, the urgent list has a reason filter «همه دلایل» and a «مشاهده همه» link to the proformas, settings modal (decider roles). Every `/documents/*` page redirects to `/` without documents access; `documents/error.js` (DB read failed → «پایگاه داده در دسترس نیست», retries every 10 s), `not-found.js` and the single `documents/loading.js` are shared by the subtree (only `print/[id]/loading.js` is separate). |
+| `/documents/proformas` | `ProformasPanel`, `ProformaFormModal` (+ `ProformaPayments`, `ProformaBols`) | Server-paginated `crm-table` list (sortable headers, per-page selector, filters for search/status/expert/issuer/currency/incoterm/transport/destination/date range, clear-filter) + create/edit modal with tabs (payments, BOLs, terms, «مکاتبات», «یادآوری‌ها»), Excel export. On an approved record «ذخیره کارشناس و سررسیدها» saves expert/arrival/balance due (deciders or the record's expert); deleting the approved image or a BOL image asks for confirmation. |
+| `/documents/proformas/[id]` | `ProformaOpener` | Opens the proforma modal on a record (`?tab=`); target of bell/calendar links. |
+| `/documents/consignees` | `ConsigneesPanel` | Consignee CRUD (any documents user; delete is elevated). |
+| `/documents/issuers` | `IssuersPanel` | Issuer CRUD + logo/stamp upload — admin/developer only (sidebar group «مدیریت»). |
+| `/documents/customers` | `CustomersPanel` | `crm-table` list of buyers (state, currency, expert-membership, status, issuer, date filters; sortable headers; per-page selector; clear-filter; Excel export). The detail opens in a `Modal` with the invoice table and the «پیش‌فاکتورها»/«معوقات» tabs. |
+| `/documents/reports` | `ProformaReport` (shared `ReportBuilder`) | Server-side filtered report with Excel export. |
+| `/documents/calendar` | `DocumentsCalendar` (shared `CalendarPanel`) | Proforma events + the user's reminders; reminder form requires picking a proforma from the list (no free-text reminders) and its assign list offers only experts with an agent code. |
+| `/documents/tariff` | `TariffPanel` | Customs-tariff search over `/documents/hs.json`, shown as a standard `crm-table` with `Pagination` (per-page selector, default 20); filters: group, specialist office, preferential-currency priority, duty; sortable code/duty headers; Excel export; «جزئیات» opens the code's detail (chain, regulations, siblings) in a `Modal`. |
+| `/documents/map` | `ShippingMap`, `MapCanvas` | Shipping map from the fact view (`view=shipments`); shipments without an origin port are counted as «N محموله بدون بندر مبدأ». Below the map: a `crm-table` with `Pagination` and filters (search, state, expert, issuer, currency). |
+| `/documents/assistant` | `AssistantPanel` | Shortcut cards to existing screens only — **no AI service** (owner decision; no API route or env var). |
+| `/documents/print/[id]` | `DocumentSheet`, `DocumentToolbar` | A4 paper for `?doc=pi/ci/pl/bol` (+`&bol=`); only approved, non-cancelled proformas (404 otherwise); print, PDF and Excel from the toolbar; the PI totals print the stored `rec.total`/`rec.freight`. |
 
 `src/app/api/*` is documented separately in `src/app/api/CLAUDE.md` — route
 handlers there are thin; the actual server logic lives in `../lib/CLAUDE.md`.
@@ -87,6 +99,14 @@ errors — CSS custom properties fail silent, `var(--accent)` just computes to n
 buttons render with a fully transparent background. If a color looks unexpectedly absent
 (not wrong-colored, *absent*), open devtools → computed style → check the custom property
 actually has a value on `.crm-root`, don't assume the consuming rule is the bug.
+
+### Colour palettes (ported from BMS-CM `themes.css`)
+
+Six selectable palettes — `steel` (فولادی, the default for new users: `DEFAULT_PALETTE`, set on `<html data-theme>` in `layout.js`), `slate` (`BASE_PALETTE`: the base tokens, no override block), `indigo`, `zinc`, `purple`, `olive` — chosen through `PalettePicker` (swatch icon beside the light/dark toggle in the header, the login page and the workspace chooser; one store, so CRM and Documents always agree). Light/dark stays independent of the palette.
+
+- **Single source:** `src/lib/palettes.js` (keys, Persian labels, picker dots; mirrors BMS `config/palettes.php` + `fa` labels). State: `usePalette()` in `theme.js` (`useSyncExternalStore`, localStorage `theme_palette`, cross-tab `storage` sync), written to `<html data-theme>`; `layout.js` injects a tiny inline script so the saved palette applies before paint.
+- **CSS:** per palette one light block `html[data-theme="x"] .crm-root` + one `… .crm-root.-dark` block in `globals.css` (hex values copied verbatim from BMS `themes.css`; BMS's `--primary-*`/`--gray-*` are not used here). They override the same tokens as the base — never add per-palette literals elsewhere. `--custom-*-mid/-light` are `color-mix()` of their base so they follow the palette.
+- **Adding one:** a `palettes.js` entry + two CSS blocks; `tests/palettes.test.mjs` fails on drift. Canvas code that reads tokens (`MapCanvas`, `ChartCard`) must list `palette` in its redraw deps.
 
 ### Card tiers — `.crm-section` is NOT a plain div
 
@@ -212,7 +232,7 @@ These are new surfaces with no BMS-CM ancestor; they follow the same token/tier 
   corner (`.crm-auth-theme-toggle`, absolute) — it works because `theme.js` is a shared store
   (see below), so toggling on login flips `.crm-root.-dark` app-wide. Reuses the shared
   `ThemeToggle.jsx`, not a hand-rolled button. (An earlier animated-balls background was
-  removed by request; the card now frosts the page's ambient gradient.)
+  removed by request; the card now frosts the page's ambient gradient.) Since the steel default, `.crm-auth-wrap::before` paints `public/img/login.jpg` (trade-map illustration, fixed red accent) behind the login page and the workspace chooser; dark mode swaps to `public/img/login-dark.jpg`. Replace the files to change the picture.
 - **Header greeting chip** (`.crm-header-greeting`): a brand-gradient pill showing
   «سلام، {displayName} 👋» at the start of the subtitle row, left of the records-count chip.
   Brand gradient only — no card tier (it's inline text, not a surface).
@@ -336,6 +356,10 @@ override in `globals.css` (`@media (max-width:640px) { .crm-modal { max-width:10
 an inline style, `!important` is the only way the mobile override still applies.
 Don't remove it thinking it's redundant.
 
+### Header stacking order
+
+`.crm-header-top` (buttons, workspace switcher, bell) is `z-index: 2`; `.crm-header-datetime` is `z-index: 1`. Keep the top row above the date row: an open `.crm-dd-menu` or bell panel lives inside the top row's stacking context, so at equal `z-index` the later date row would paint over it. The workspace switcher keeps `min-width: 150px` so its longer label does not wrap.
+
 ### Header notifications bell
 
 `src/components/layout/NotificationsBell.jsx` — an app-wide "needs attention" surface,
@@ -361,8 +385,9 @@ recipient for anything), not superseded by the new per-recipient notification li
 A full-screen boot animation ported **verbatim** from BMS-CM's landing-page loader
 (`resources/views/filament/landing-page/loader.blade.php` + `landing-page.css`
 §"Loader Overlay"). It runs once per browser session, right after login —
-`BootLoader.jsx` is mounted in `AppShell.jsx`'s authenticated branch only (the `/login`
-early-return skips it), and is gated by `sessionStorage['porterra_loaded']`: first load
+`BootLoader.jsx` is mounted in `AppShell.jsx`'s authenticated branch and on the `/` workspace
+chooser (so a both-workspace user sees login → logo animation → chooser → app; a single-workspace
+user is redirected straight into the shell where the loader plays), never on `/login`, and is gated by `sessionStorage['porterra_loaded']`: first load
 this session → overlay for 2900ms then a 700ms opacity fade (`.-leaving`), then the flag
 is set; repeat visits render `null`. This matches BMS's `bms_loaded`/`appReady` boot
 sequence exactly, including the once-per-session reset (new tab / incognito / clearing
@@ -430,7 +455,8 @@ Icon → action map (one icon per verb; reuse, don't invent):
 - `PlusIcon` — create / add / new («افزودن …», «ثبت … جدید»); the quickcall «ثبت تماس جدید» button uses it in place of a `+` text glyph.
 - `CheckIcon` — confirm / save / submit / done («ثبت», «ذخیره تغییرات», «ثبت نظر», «انجام شد», default «تأیید»).
 - `XCircleIcon` — cancel («انصراف»).
-- `XIcon` — dismiss a surface (modal & banner close buttons; replaced the old `✕` text glyph).
+- `XIcon` — dismiss a surface (modal & banner close buttons; replaced the old `✕` text glyph) and reject/dismiss a record in a decision dialog («رد پیش‌فاکتور»).
+- `PrinterIcon` — print («چاپ» in the Documents sheet toolbar).
 - `TrashIcon` — delete / remove («حذف»), the destructive-confirm case («حذف» / «تأیید» when `tone === 'danger'`), and clear-filter. Every clear-filter control uses the bin so the action reads the same everywhere: icon-only `crm-suggest-clear-mini` instances carry `title="پاک کردن"`, and the labeled «کل بازه» (AgentProfileModal) carries it with `title="پاک کردن فیلتر بازه"`.
 - `PencilIcon` — edit («ویرایش»).
 - `UploadIcon` — import («وارد کردن از اکسل»).
@@ -439,7 +465,9 @@ Icon → action map (one icon per verb; reuse, don't invent):
 - `ArrowsUpDownIcon` — manual order / reorder (the contacts «ترتیب دستی» / «پایان ترتیب دستی» toggle, icon-only with the label in `title`, beside the import/export buttons). Deliberately NOT `ArrowsRightLeftIcon` — that's horizontal sync; vertical up/down is the reorder verb.
 - `FlagIcon` — flag as important (the contacts row flag toggle, icon-only in the actions cell).
 - `PowerIcon` — toggle a user's active state («غیرفعال‌کردن»/«فعال‌کردن», the UsersPanel row button). The icon stays constant even though the label flips with `u.active`.
-- `SearchIcon` — run / show a report or search-submit («نمایش گزارش», the company-report search button).
+- `SearchIcon` — run / show a report or search-submit («نمایش گزارش», the company-report search button, «نمایش سند» in the Documents picker).
+- `UsersIcon` (CRM) / `DocumentIcon` (Documents) — decorative workspace icons on the `WorkspaceChooser` cards; `ArrowLeftIcon` — enter/go («ورود به میزکار»). Non-verb icons.
+- `SettingsIcon` — settings («تنظیمات» on the Documents dashboard).
 - `FilterIcon` — apply a filter («اعمال فیلتر», the agent-profile date-range filter).
 - `LogoutIcon` — logout; `BellIcon` — notifications; `CalendarIcon` — Jalali/Gregorian toggle; `MinusIcon`/`PlusIcon` — font-scale −/+.
 
@@ -490,6 +518,17 @@ logic, meaningless for the custom/base flag. The form modal is the shared `Modal
 with an inline create-category shortcut (Plus → modal → `addCategory` → auto-select) in
 `ProductField`/`ProductFormModal`, same inline-create pattern as the product add-on-the-fly
 widget.
+
+### Documents workspace patterns
+
+- **Shell:** `Sidebar.jsx` renders the Documents groups (top «داشبورد»; «اسناد» = پیش‌فاکتورها, گیرندگان, تقویم, نقشه حمل, تعرفه گمرکی, دستیار, پیام‌رسان (the shared `/messages` route); «گزارش‌ها» = مشتریان, گزارش‌ساز; «مدیریت» = صادرکنندگان, admin/developer only; the active state is `startsWith` for every non-root `/documents/…` link) when `Utils.inDocsView` is true; the header title comes from `WORKSPACES` labels (`crm` «مدیریت مشتریان», `documents` «اسناد صادراتی» — same as the switcher and chooser) and the header shows a section `Dropdown` (switcher) only for users with both accesses; the sync button and offline banner are hidden in Documents (it has no offline mode).
+- **Naming rule:** the same concept carries the same Persian name in both workspaces (داشبورد, تقویم, گزارش‌ساز, مشتریان, پیام‌رسان, «جست‌وجوی …» placeholders, «خروجی اکسل», «بستن»/«انصراف», «تأیید»/«تأمین» spellings; rejected = «رد شده»); a new Documents screen must reuse the CRM's name for its CRM equivalent.
+- **Brand naming:** the login heading is the brand «PorterrA-lite» (brand font, Latin) and the browser tab title is «Porterra Lite» (`layout.js`), since neither names just one workspace.
+- **Everything the user reads is Persian.** Latin only for codes (incoterm, currency, HS, units) and user-entered data; the printed papers are English by design.
+- **Workspace chooser / upload / history CSS:** `.crm-ws*` (chooser logo, cards, tags, «آخرین استفاده» badge, enter line), `.crm-attach*` (`AttachmentField` upload control), `.crm-history-list.-flat` (history list without the max-height scroll).
+- **Print paper** (`.doc-sheet*`, end of `globals.css`): a fixed-colour A4 sheet (794 px, Arial, hex colours — a printed paper must not follow the dark theme or the tokens), `@page doc-sheet { size: A4; margin: 0 }`, `print-color-adjust: exact`, and every `@media print` rule scoped with `html:has(.doc-sheet)` so printing never affects other pages. The PDF captures the same node (`doc-sheet-capture` class on the cloned root).
+- **Shipping map** (`.crm-map-wrap` / `.crm-map-canvas` / `.crm-map-pop`): a canvas map with an HTML pop-up; the canvas has `touch-action: none` and converts pointer/wheel coordinates by the canvas layout-size ÷ bounding-rect ratio because `.crm-root` uses CSS `zoom`. The dark-mode border of `.crm-map-wrap` is a hard-coded `rgba` (known, low).
+- **Static data files** `/documents/land.json` and `/documents/hs.json` are served from `public/documents/`; `src/proxy.js` sets `Cache-Control: private, max-age=86400` on them (authenticated pass-through only), and the loaders append `?v=` to bust the cache.
 
 ### Absolute anti-patterns (same spirit as BMS's own list, `stylesPattern.md`)
 

@@ -6,7 +6,7 @@
 --
 -- Applied automatically by `docker compose up -d` (see docker-compose.yml, which
 -- mounts this file into MySQL's /docker-entrypoint-initdb.d/). To apply manually
--- against an existing MySQL 8+ server instead: select/create the `porterra-lite`
+-- against an existing MySQL 5.7.8+ server (production and dev run 5.7; the JSON column needs 5.7.8+) instead: select/create the `porterra-lite`
 -- database, then run this whole file (phpMyAdmin: Import, or `mysql < db/schema.sql`).
 --
 -- See db/README.md for the full setup walkthrough.
@@ -84,11 +84,13 @@ CREATE TABLE IF NOT EXISTS `customer_activity` (
   `ts`          bigint(20) NOT NULL,
   `author`      varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `text`        text COLLATE utf8mb4_unicode_ci NOT NULL,
+  `ref`         varchar(40)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_activity_company` (`company_key`),
   KEY `idx_activity_ts` (`ts`),
   KEY `idx_activity_type_ts` (`type`,`ts`),
-  KEY `idx_activity_company_ts` (`company_key`,`ts`)
+  KEY `idx_activity_company_ts` (`company_key`,`ts`),
+  KEY `idx_activity_ref` (`ref`,`ts`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------
@@ -101,6 +103,8 @@ CREATE TABLE IF NOT EXISTS `products` (
   `category_id` varchar(40)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `is_custom`   tinyint(1)   NOT NULL DEFAULT '1',
   `created_at`  bigint(20)   NOT NULL,
+  `unit`        varchar(10)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `hs`          varchar(16)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_products_name` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -118,10 +122,12 @@ CREATE TABLE IF NOT EXISTS `reminders` (
   `text`       text         COLLATE utf8mb4_unicode_ci,
   `created_at` bigint(20)   DEFAULT NULL,
   `done`       tinyint(1)   NOT NULL DEFAULT '0',
+  `ref`        varchar(40)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_reminders_done_due` (`done`,`due_date`),
   KEY `idx_reminders_cust` (`cust_key`),
-  KEY `idx_reminders_foragent` (`for_agent`)
+  KEY `idx_reminders_foragent` (`for_agent`),
+  KEY `idx_reminders_ref` (`ref`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------
@@ -154,6 +160,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `department`       varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `password_cipher`  text         COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'AES-256-GCM, reversible — see src/lib/crypto.js',
   `role`             enum('admin','agent','manager','developer') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'agent',
+  `access`           enum('crm','documents','both') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'crm',
   `active`           tinyint(1)   NOT NULL DEFAULT '1',
   `last_login`       bigint(20)   DEFAULT NULL,
   `created_at`       bigint(20)   NOT NULL,
@@ -161,6 +168,174 @@ CREATE TABLE IF NOT EXISTS `users` (
   UNIQUE KEY `uq_users_username` (`username`),
   UNIQUE KEY `uq_users_email` (`email`),
   KEY `idx_users_agent_code` (`agent_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- Documents workspace (export proformas) — see db/README.md
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `issuers` (
+  `id`         varchar(40)  NOT NULL,
+  `name`       varchar(150) NOT NULL,
+  `address`    varchar(500) DEFAULT NULL,
+  `short`      varchar(255) DEFAULT NULL,
+  `bank`       text,
+  `active`     tinyint(1)   NOT NULL DEFAULT '1',
+  `created_at` bigint(20)   NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_issuers_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `consignees` (
+  `id`          varchar(40)  NOT NULL,
+  `name`        varchar(255) NOT NULL,
+  `national_id` varchar(64)  DEFAULT NULL,
+  `address`     varchar(500) DEFAULT NULL,
+  `postal`      varchar(32)  DEFAULT NULL,
+  `email`       varchar(255) DEFAULT NULL,
+  `created_at`  bigint(20)   NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_consignees_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `proformas` (
+  `id`                 varchar(40)   NOT NULL,
+  `number`             varchar(64)   NOT NULL,
+  `sales_id`           varchar(32)   DEFAULT NULL,
+  `issuer_id`          varchar(40)   NOT NULL,
+  `issuer_name`        varchar(150)  NOT NULL,
+  `issuer_address`     varchar(500)  DEFAULT NULL,
+  `buyer`              varchar(255)  NOT NULL,
+  `consignee_id`       varchar(40)   DEFAULT NULL,
+  `consignee_name`     varchar(255)  DEFAULT NULL,
+  `consignee_national_id` varchar(64) DEFAULT NULL,
+  `consignee_address`  varchar(500)  DEFAULT NULL,
+  `consignee_postal`   varchar(32)   DEFAULT NULL,
+  `consignee_email`    varchar(255)  DEFAULT NULL,
+  `date`               date          NOT NULL,
+  `currency`           char(3)       NOT NULL DEFAULT 'USD',
+  `incoterm`           varchar(8)    DEFAULT NULL,
+  `transport`          varchar(64)   DEFAULT NULL,
+  `destination`        varchar(255)  DEFAULT NULL,
+  `supplier`           varchar(150)  DEFAULT NULL,
+  `goods`              varchar(500)  DEFAULT NULL,
+  `quantity`           varchar(255)  DEFAULT NULL,
+  `freight`            decimal(16,2) NOT NULL DEFAULT '0.00',
+  `total`              decimal(16,2) NOT NULL DEFAULT '0.00',
+  `paid`               decimal(16,2) NOT NULL DEFAULT '0.00',
+  `advance_pct`        tinyint(3) unsigned DEFAULT NULL,
+  `balance_due`        date          DEFAULT NULL,
+  `arrival`            date          DEFAULT NULL,
+  `status`             enum('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  `cancelled`          tinyint(1)    NOT NULL DEFAULT '0',
+  `contract`           varchar(32)   DEFAULT NULL,
+  `shipment`           varchar(32)   DEFAULT NULL,
+  `reject_reason`      varchar(500)  DEFAULT NULL,
+  `decided_by`         varchar(64)   DEFAULT NULL,
+  `decided_at`         bigint(20)    DEFAULT NULL,
+  `issued_by`          varchar(64)   DEFAULT NULL,
+  `expert`             varchar(64)   DEFAULT NULL,
+  `form`               json          DEFAULT NULL,
+  `created_at`         bigint(20)    NOT NULL,
+  `updated_at`         bigint(20)    NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_proformas_number` (`number`),
+  KEY `idx_proformas_status_date` (`status`,`date`),
+  KEY `idx_proformas_expert_status` (`expert`,`status`),
+  KEY `idx_proformas_buyer_date` (`buyer`,`date`),
+  KEY `idx_proformas_issuer` (`issuer_id`),
+  KEY `idx_proformas_date` (`date`),
+  KEY `idx_proformas_arrival` (`arrival`),
+  KEY `fk_proformas_consignee` (`consignee_id`),
+  CONSTRAINT `fk_proformas_issuer` FOREIGN KEY (`issuer_id`) REFERENCES `issuers` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_proformas_consignee` FOREIGN KEY (`consignee_id`) REFERENCES `consignees` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `proforma_items` (
+  `id`           varchar(40)   NOT NULL,
+  `proforma_id`  varchar(40)   NOT NULL,
+  `position`     smallint(6)   NOT NULL DEFAULT '0',
+  `name`         varchar(150)  NOT NULL,
+  `unit`         varchar(10)   DEFAULT NULL,
+  `manufacturer` varchar(150)  DEFAULT NULL,
+  `grade`        varchar(64)   DEFAULT NULL,
+  `origin`       varchar(64)   DEFAULT NULL,
+  `hs`           varchar(16)   DEFAULT NULL,
+  `quantity`     decimal(16,3) NOT NULL DEFAULT '0.000',
+  `price`        decimal(16,4) NOT NULL DEFAULT '0.0000',
+  `net_weight`   decimal(16,3) DEFAULT NULL,
+  `gross_weight` decimal(16,3) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_items_proforma_pos` (`proforma_id`,`position`),
+  CONSTRAINT `fk_items_proforma` FOREIGN KEY (`proforma_id`) REFERENCES `proformas` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `payments` (
+  `id`          varchar(40)   NOT NULL,
+  `proforma_id` varchar(40)   NOT NULL,
+  `date`        date          NOT NULL,
+  `amount`      decimal(16,2) NOT NULL,
+  `original`    decimal(16,2) DEFAULT NULL,
+  `currency`    char(3)       DEFAULT NULL,
+  `rate`        decimal(14,6) NOT NULL DEFAULT '1.000000',
+  `category`    varchar(32)   DEFAULT NULL,
+  `method`      varchar(32)   DEFAULT NULL,
+  `place`       varchar(64)   DEFAULT NULL,
+  `note`        varchar(255)  DEFAULT NULL,
+  `recorded_by` varchar(64)   DEFAULT NULL,
+  `created_at`  bigint(20)    NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_payments_proforma` (`proforma_id`),
+  KEY `idx_payments_date` (`date`),
+  CONSTRAINT `fk_payments_proforma` FOREIGN KEY (`proforma_id`) REFERENCES `proformas` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `bols` (
+  `id`                  varchar(40) NOT NULL,
+  `proforma_id`         varchar(40) NOT NULL,
+  `number`              varchar(64) DEFAULT NULL,
+  `transport`           varchar(64) DEFAULT NULL,
+  `shipped`             date        DEFAULT NULL,
+  `arrival`             date        DEFAULT NULL,
+  `status`              varchar(32) DEFAULT NULL,
+  `ci_no`               varchar(64) DEFAULT NULL,
+  `pl_no`               varchar(64) DEFAULT NULL,
+  `ci_date`             date        DEFAULT NULL,
+  `pl_date`             date        DEFAULT NULL,
+  `saved`               tinyint(1)  NOT NULL DEFAULT '0',
+  `draft_sent_at`       bigint(20)  DEFAULT NULL,
+  `draft_approved_at`   bigint(20)  DEFAULT NULL,
+  `draft_approved_by`   varchar(64) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_bols_proforma` (`proforma_id`),
+  KEY `idx_bols_arrival` (`arrival`),
+  KEY `idx_bols_shipped` (`shipped`),
+  KEY `idx_bols_status` (`status`),
+  CONSTRAINT `fk_bols_proforma` FOREIGN KEY (`proforma_id`) REFERENCES `proformas` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `attachments` (
+  `id`         varchar(40)  NOT NULL,
+  `owner`      enum('issuer','proforma','payment','bol') NOT NULL,
+  `owner_id`   varchar(40)  NOT NULL,
+  `kind`       enum('logo','stamp','receipt','approved','bol') NOT NULL,
+  `name`       varchar(255) NOT NULL,
+  `mime`       varchar(64)  NOT NULL,
+  `size`       int(11)      NOT NULL,
+  `data`       mediumblob   NOT NULL,
+  `created_by` varchar(64)  DEFAULT NULL,
+  `created_at` bigint(20)   NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_attachments_owner_kind` (`owner`,`owner_id`,`kind`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `presets` (
+  `id`   varchar(40)  NOT NULL,
+  `kind` enum('report','setting') NOT NULL,
+  `owner` varchar(64) NOT NULL DEFAULT '',
+  `name` varchar(100) NOT NULL,
+  `body` text,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_presets_kind_owner_name` (`kind`,`owner`,`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------

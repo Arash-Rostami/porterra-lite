@@ -1,6 +1,8 @@
-async function req(method, url, body) {
+export async function req(method, url, body) {
   const opt = { method, credentials: 'same-origin', headers: {} };
-  if (body !== undefined) {
+  if (body instanceof FormData) {
+    opt.body = body;
+  } else if (body !== undefined) {
     opt.headers['Content-Type'] = 'application/json';
     opt.body = JSON.stringify(body);
   }
@@ -18,16 +20,16 @@ async function req(method, url, body) {
 
 const enc = encodeURIComponent;
 
-export async function loadAllData() {
+export async function loadAllData(scope) {
   try {
-    return await req('GET', '/api/data');
+    return await req('GET', scope ? `/api/data?scope=${scope}` : '/api/data');
   } catch (e) {
     if (e.message === 'UNAUTHORIZED') return { data: null, currentUser: null, unauthorized: true };
     throw e;
   }
 }
 
-export const login = (email, password) => req('POST', '/api/auth/login', { email, password });
+export const login =(email, password) => req('POST', '/api/auth/login', { email, password });
 export const logout = () => req('POST', '/api/auth/logout');
 
 export const createLead = (rec) => req('POST', '/api/leads', { rec });
@@ -38,7 +40,7 @@ export const findLeadByCompany = (company) => req('GET', `/api/leads/by-company?
 
 export const addChangeLog = (p) => req('POST', '/api/activity', { ...p, type: 'change' });
 export const addComment = (p) => req('POST', '/api/activity', { ...p, type: 'comment' });
-export const getNotifications = () => req('GET', '/api/notifications');
+export const getNotifications = (withReminders) => req('GET', withReminders ? '/api/notifications?reminders=1' : '/api/notifications');
 export const getMessages =(since) => req('GET', `/api/messages?since=${since}`);
 export const sendMessage = (text) => req('POST', '/api/messages', { text });
 export const updateActivity = (id, patch) => req('PATCH', `/api/activity/${enc(id)}`, { patch });

@@ -7,6 +7,10 @@ call suggestions, and reporting. Next.js 16 (App Router) + MySQL, no ORM (raw
 `mysql2` + hand-written SQL in `src/lib/queries.js`). Visually synced 1:1 with
 a sister Laravel/Filament app, `BMS-CM`.
 
+It has two workspaces: the CRM (`/dashboard` …) and **Documents** (`/documents` — export proformas,
+payments, BOLs, printed papers, shipping map). Each user has `users.access` (`crm`|`documents`|`both`;
+admin/developer always both); `/` is a chooser for both-access users, a redirect for everyone else.
+
 ## Read these first, in order
 
 1. **`README.md`** — setup: clone → DB → first user → `npm run dev`.
@@ -30,7 +34,7 @@ src/lib/serverOps.js / queries.js — orchestration + SQL, offline queue/snapsho
 MySQL (schema: db/schema.sql)
 ```
 
-Two invariants that override any "looks about right" instinct:
+Three invariants that override any "looks about right" instinct:
 
 - **Business logic is a direct port of `public/panel_mostaqel_moshtarian.html`**
   (the original working prototype). If you're changing anything in `src/lib/`,
@@ -38,6 +42,12 @@ Two invariants that override any "looks about right" instinct:
 - **Visuals are a 1:1 sync with `BMS-CM`** (`D:\DEV-ENV\BMS-CM`, sister app,
   same brand). Never invent a color/radius/shadow — every token is ported from
   BMS-CM's real CSS. See `src/app/CLAUDE.md`.
+- **Documents data stays out of the CRM offline machinery.** It never enters `/api/data`'s CRM
+  payload, `snapshot.json` or the offline queue, and Documents writes fail closed when the DB is
+  down (a reminder with `ref` bypasses `tryOp` and is refused). The category `CAT-documents`
+  («اسناد», `DOCS_CATEGORY_ID` in `src/lib/queries.js`) is reserved for products imported from the old
+  app and is filtered out of the CRM boot payload; the API refuses it (and the name «اسناد») for leads,
+  products and category create/edit/delete. See `src/lib/CLAUDE.md`'s `documents/` section.
 
 ## Doc map
 
@@ -45,8 +55,12 @@ Two invariants that override any "looks about right" instinct:
 |---|---|
 | `README.md` | Setup, env vars, project overview, deployment pointer. |
 | `db/README.md` + `db/schema.sql` | Full current-state DB schema, Docker Compose bootstrap, first-user creation, and the categories/`category_id` migration history. |
-| `SERVER_CONFIG.md` | Production deployment (Chabokan) — separate from local/dev DB. |
+| `db/production-documents.sql`, `db/production-documents-rollback.sql` | The one-submission production upgrade (pre-checks, guarded ALTERs, verification) for a database that already holds CRM data; its destructive rollback. A fresh database uses `schema.sql` only. |
+| `scripts/create-user.mjs` | Creates a login on a fresh database (`npm run db:create-user`). |
+| `tests/` | `npm test` (`node:test`): documents rules, file storage and palettes (always) and SQL parity (only with `DOCS_DB_TEST=1`). |
+| `SERVER_CONFIG.md` | Production deployment (Chabokan) — separate from local/dev DB; Documents deployment steps; the permanent `uploads` path (Documents files live on disk there, not in the DB dump). |
 | `src/lib/CLAUDE.md` | Every business-logic file, one section each — the authoritative "what does this function do and why" reference. |
+| `src/lib/documents/` | Documents workspace logic (rules, SQL, client API, print/PDF, map, tariff) — its `documents/` section in `src/lib/CLAUDE.md`. |
 | `src/app/CLAUDE.md` | Route map (URL → feature/component) + the full UI/UX visual-design-system contract. |
 | `src/app/api/CLAUDE.md` | REST route table — method, auth level, purpose per endpoint. |
 | `src/components/CLAUDE.md` | Component folder organization + shared-component rules (`Modal.jsx`, `Icon.jsx`). |

@@ -6,6 +6,7 @@ import {
   createUser,
   updateUserLastLogin,
   listAgentCodesByDepartment,
+  listRemindersFor,
 } from './queries.js';
 import {mkdir, readdir, readFile, rename, unlink, writeFile} from 'fs/promises';
 import path from 'path';
@@ -47,14 +48,15 @@ export async function checkReminderScope(user, reminder, requireOwner = false) {
       if (requireOwner) throw Object.assign(new Error('VALIDATION: کارشناس مربوط به یادآوری مشخص نیست'), { code: 'VALIDATION' });
       return;
     }
-    const scope = await resolveScope(user);
+    const scope = Utils.hasAccess(user, 'crm') ? await resolveScope(user) : { type: 'own', agentCode: user.agentCode || null };
     const covers = scope.type === 'own' ? scope.agentCode != null && reminder.forAgent === scope.agentCode : scope.agentCodes.includes(reminder.forAgent);
     if (!covers) throw Object.assign(new Error('VALIDATION: این یادآوری متعلق به کارشناس دیگری است'), { code: 'VALIDATION' });
 }
 
 function scopeBootData(data, scope, user) {
     const mine = Utils.recipientKey(user);
-    const ownNotifications = (data.notifications || []).filter((n) => n.forAgent === mine);
+    const docs = Utils.hasAccess(user, 'documents');
+    const ownNotifications = (data.notifications || []).filter((n) => n.forAgent === mine && (docs || n.type !== 'proforma'));
     if (!scope || scope.type === 'all') return { ...data, notifications: ownNotifications };
     const matchAgent = scope.type === 'own'
         ? (code) => scope.agentCode != null && code === scope.agentCode
@@ -144,6 +146,16 @@ export async function tryOp(op, payload) {
   }
 }
 
+async function withDocReminders(data, user) {
+  if (!data || !user.agentCode || !Utils.hasAccess(user, 'documents')) return data;
+  try {
+    const own = (await listRemindersFor(user.agentCode)).filter((r) => r.ref);
+    return own.length ? { ...data, reminders: [...data.reminders, ...own] } : data;
+  } catch {
+    return data;
+  }
+}
+
 export async function loadBootData(user) {
   const scope = await resolveScope(user);
   let data;
@@ -155,7 +167,7 @@ export async function loadBootData(user) {
     return { data: scopeBootData(fallback, scope, user), offline: true, queueCount: await getQueueCount() };
   }
   writeSnapshot(data).catch(() => {});
-  return { data: scopeBootData(data, scope, user), offline: false, queueCount: await getQueueCount() };
+  return { data: await withDocReminders(scopeBootData(data, scope, user), user), offline: false, queueCount: await getQueueCount() };
 }
 
 export async function syncData(user) {
@@ -176,7 +188,7 @@ export async function syncData(user) {
     await writeSnapshot(data);
     if (queue.length > 0) await clearQueue();
     const scope = await resolveScope(user);
-    return { data: scopeBootData(data, scope, user), synced: applied, remaining: 0 };
+    return { data: await withDocReminders(scopeBootData(data, scope, user), user), synced: applied, remaining: 0 };
   } catch (err) {
     return { error: 'sync-failed', message: err && err.message ? err.message : 'sync failed', remaining: await getQueueCount() };
   }

@@ -57,6 +57,7 @@ export function createSessionToken(user) {
       agentCode: user.agentCode ?? null,
       department: user.department ?? null,
       role: user.role,
+      access: user.access ?? 'crm',
       expiresAt,
     })),
     expiresAt,

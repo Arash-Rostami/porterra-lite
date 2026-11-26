@@ -1,7 +1,10 @@
 import { statSync } from 'fs';
 import { join } from 'path';
 import AppShell from '../components/layout/AppShell.jsx';
+import { DEFAULT_PALETTE, PALETTES, PALETTE_STORAGE_KEY } from '../lib/palettes.js';
 import './globals.css';
+
+const PALETTE_SCRIPT = `(function(){try{var t=localStorage.getItem(${JSON.stringify(PALETTE_STORAGE_KEY)});if(${JSON.stringify(PALETTES.map((p) => p.key))}.indexOf(t)>-1)document.documentElement.dataset.theme=t}catch(e){}})()`;
 
 function lastBuildDate() {
   try {
@@ -13,7 +16,7 @@ function lastBuildDate() {
 
 export function generateMetadata() {
   return {
-    title: 'Porterra Lite — پنل سرنخ‌ها',
+    title: 'Porterra Lite',
     applicationName: 'PorterrA-lite',
     authors: [{ name: 'Arash R.' }],
     icons: {
@@ -33,8 +36,9 @@ export const viewport = {
 
 export default function RootLayout({ children }) {
   return (
-      <html lang="fa" dir="rtl" suppressHydrationWarning>
+      <html lang="fa" dir="rtl" data-theme={DEFAULT_PALETTE} suppressHydrationWarning>
       <body suppressHydrationWarning>
+      <script dangerouslySetInnerHTML={{ __html: PALETTE_SCRIPT }} />
       <AppShell>{children}</AppShell>
       </body>
       </html>

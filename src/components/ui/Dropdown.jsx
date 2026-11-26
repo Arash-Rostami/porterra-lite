@@ -1,7 +1,7 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
 
-export default function Dropdown({ value, onChange, options, placeholder, multiple }) {
+export default function Dropdown({ value, onChange, options, placeholder, multiple, disabled }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
 
@@ -42,7 +42,7 @@ export default function Dropdown({ value, onChange, options, placeholder, multip
 
   return (
     <div className={`crm-dd${open ? ' -open' : ''}`} ref={rootRef}>
-      <button type="button" className="crm-dd-btn" onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}>
+      <button type="button" className="crm-dd-btn" disabled={disabled} onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}>
         <span className="crm-dd-label">{label}</span>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m6 9 6 6 6-6" /></svg>
       </button>

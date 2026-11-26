@@ -6,7 +6,7 @@ import { toast } from '../ui/Toast.jsx';
 import { CheckIcon, PlusIcon, XCircleIcon } from '../ui/Icon.jsx';
 import { useStore, addCategory } from '../../lib/store.js';
 
-const empty = { name: '', categoryId: '' };
+const empty = { name: '', categoryId: '', unit: '', hs: '' };
 
 export default function ProductFormModal({ open, product, onSubmit, onCancel }) {
   const categories = useStore((s) => s.categories);
@@ -20,19 +20,21 @@ export default function ProductFormModal({ open, product, onSubmit, onCancel }) 
     // Must re-run every time the modal reopens (this component stays mounted between opens,
     // per Modal.jsx's conditional-render pattern) to reset the form for a new/different product.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setF(product ? { name: product.name || '', categoryId: product.categoryId || '' } : empty);
+    setF(product ? { name: product.name || '', categoryId: product.categoryId || '', unit: product.unit || '', hs: product.hs || '' } : empty);
   }, [open, product]);
 
   function submit() {
     if (!f.name.trim()) { toast('نام محصول الزامی است'); return; }
     if (!f.categoryId) { toast('دسته‌بندی الزامی است'); return; }
     if (isEdit) {
-      onSubmit({ name: f.name.trim(), categoryId: f.categoryId });
+      onSubmit({ name: f.name.trim(), categoryId: f.categoryId, unit: f.unit.trim() || null, hs: f.hs.trim() || null });
     } else {
       onSubmit({
         id: 'PROD-' + Date.now() + '-' + Math.floor(Math.random() * 10000),
         name: f.name.trim(),
         categoryId: f.categoryId,
+        unit: f.unit.trim() || null,
+        hs: f.hs.trim() || null,
         isCustom: true,
         createdAt: Date.now(),
       });
@@ -76,6 +78,14 @@ export default function ProductFormModal({ open, product, onSubmit, onCancel }) 
             <Dropdown value={f.categoryId} onChange={(v) => setF((s) => ({ ...s, categoryId: v }))} options={catOptions} placeholder="انتخاب کنید" />
             <button type="button" className="crm-flag-btn" title="افزودن دسته‌بندی جدید" onClick={() => setCatOpen(true)}><PlusIcon /></button>
           </div>
+        </div>
+        <div className="crm-field -solo">
+          <label>واحد</label>
+          <input className="crm-input" dir="ltr" value={f.unit} onChange={(e) => setF((s) => ({ ...s, unit: e.target.value }))} maxLength={10} placeholder="مثلاً: MT" />
+        </div>
+        <div className="crm-field -solo">
+          <label>کد HS</label>
+          <input className="crm-input crm-mono" dir="ltr" value={f.hs} onChange={(e) => setF((s) => ({ ...s, hs: e.target.value }))} maxLength={16} />
         </div>
       </div>
       <div className="crm-required-note">فیلدهای ستاره‌دار الزامی هستند.</div>

@@ -39,6 +39,8 @@ export function rowToProduct(row) {
     id: row.id,
     name: row.name,
     categoryId: row.category_id,
+    unit: row.unit ?? null,
+    hs: row.hs ?? null,
     isCustom: Boolean(row.is_custom),
     createdAt: Number(row.created_at),
   };
@@ -75,6 +77,7 @@ export function rowToReminder(row) {
     text: row.text,
     createdAt: row.created_at == null ? null : Number(row.created_at),
     done: Boolean(row.done),
+    ref: row.ref ?? null,
   };
 }
 
@@ -136,6 +139,8 @@ export function productToRow(p) {
     id: p.id,
     name: p.name,
     category_id: n(p.categoryId),
+    unit: n(p.unit),
+    hs: n(p.hs),
     is_custom: p.isCustom ? 1 : 0,
     created_at: p.createdAt,
   };
@@ -161,6 +166,7 @@ export function reminderToRow(r) {
     text: n(r.text),
     created_at: r.createdAt == null ? null : r.createdAt,
     done: r.done ? 1 : 0,
+    ref: n(r.ref),
   };
 }
 
@@ -197,6 +203,7 @@ export function rowToUser(row) {
     agentCode: row.agent_code,
     department: row.department ?? null,
     role: row.role,
+    access: row.access || 'crm',
     active: Boolean(row.active),
     lastLogin: row.last_login == null ? null : Number(row.last_login),
     createdAt: Number(row.created_at),
@@ -207,10 +214,10 @@ export const LEAD_COLS = [
   'id', 'converted', 'company', 'coordinator', 'name', 'phone', 'product', 'category_id', 'source', 'date', 'price', 'result', 'priority', 'notes',
   'deactivate_reason', 'quote_price', 'quote_price_type', 'quote_terms', 'quote_price_date', 'quote_result', 'quote_result_date', 'quote_fail_reason', 'temperature',
 ];
-export const REMINDER_COLS = ['id', 'cust_key', 'company', 'due_date', 'due_time', 'for_agent', 'text', 'created_at', 'done'];
+export const REMINDER_COLS = ['id', 'cust_key', 'company', 'due_date', 'due_time', 'for_agent', 'text', 'created_at', 'done', 'ref'];
 export const NOTIFICATION_COLS = ['id', 'for_agent', 'type', 'cust_key', 'company', 'text', 'created_at', 'is_read'];
 export const ACTIVITY_COLS = ['id', 'company_key', 'type', 'ts', 'author', 'text'];
-export const USER_COLS = ['id', 'username', 'email', 'display_name', 'agent_code', 'department', 'password_cipher', 'role', 'active', 'last_login', 'created_at'];
-export const USER_SAFE_COLS = ['id', 'username', 'email', 'display_name', 'agent_code', 'department', 'role', 'active', 'last_login', 'created_at'];
-export const PRODUCT_COLS = ['id', 'name', 'category_id', 'is_custom', 'created_at'];
+export const USER_COLS = ['id', 'username', 'email', 'display_name', 'agent_code', 'department', 'password_cipher', 'role', 'access', 'active', 'last_login', 'created_at'];
+export const USER_SAFE_COLS = ['id', 'username', 'email', 'display_name', 'agent_code', 'department', 'role', 'access', 'active', 'last_login', 'created_at'];
+export const PRODUCT_COLS = ['id', 'name', 'category_id', 'unit', 'hs', 'is_custom', 'created_at'];
 export const CATEGORY_COLS = ['id', 'name', 'is_custom', 'created_at'];

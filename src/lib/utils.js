@@ -33,6 +33,16 @@ export default class Utils {
         return (user && (user.agentCode || user.username)) || null;
     }
 
+    static hasAccess(user, workspace) {
+        if (!user) return false;
+        if (workspace === 'any' || user.role === 'admin' || user.role === 'developer') return true;
+        return user.access === 'both' || (user.access || 'crm') === workspace;
+    }
+
+    static inDocsView(pathname, user) {
+        return pathname.startsWith('/documents') || (pathname.startsWith('/messages') && !!user && !Utils.hasAccess(user, 'crm'));
+    }
+
     static phoneDigits(s) {
         return Utils.normalizePhone(s).replace('+', '');
     }

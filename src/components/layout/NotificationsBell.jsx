@@ -1,7 +1,7 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { getDueReminders, markReminderDone, refreshNotifications, markNotificationRead, markAllNotificationsRead, findLatestComment, custKey, useScopedData } from '../../lib/store.js';
+import { usePathname, useRouter } from 'next/navigation';
+import { getDueReminders, markReminderDone, refreshNotifications, markNotificationRead, markAllNotificationsRead, findLatestComment, custKey, useScopedData, useStore } from '../../lib/store.js';
 import { openProfile } from '../../lib/uiStore.js';
 import { coordLabel } from '../../lib/filters.js';
 import { BellIcon, CheckIcon } from '../ui/Icon.jsx';
@@ -16,7 +16,11 @@ const PER_PAGE = 6;
 // surfaces due reminders + latest comment on every tab, not just Suggestions
 export default function NotificationsBell() {
   const router = useRouter();
-  const { records, reminders, notifications, companyMeta } = useScopedData();
+  const { records, reminders: crmReminders, notifications, companyMeta, currentUser } = useScopedData();
+  const allReminders = useStore((s) => s.reminders);
+  const inDocs = Utils.inDocsView(usePathname(), currentUser);
+  const reminders = inDocs ? allReminders : crmReminders;
+  const wasDocs = useRef(false);
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [notifPage, setNotifPage] = useState(1);
@@ -24,6 +28,7 @@ export default function NotificationsBell() {
   const calendar = useUiStore((u) => u.calendar);
 
   function toggleOpen() {
+    if (inDocs && !open) refreshNotifications(true);
     setOpen((o) => !o);
     setPage(1);
     setNotifPage(1);
@@ -38,6 +43,14 @@ export default function NotificationsBell() {
   }, []);
 
   useEffect(() => {
+    if (inDocs) {
+      wasDocs.current = true;
+      return undefined;
+    }
+    if (wasDocs.current) {
+      wasDocs.current = false;
+      refreshNotifications();
+    }
     const tick = () => { if (!document.hidden) refreshNotifications(); };
     const id = setInterval(tick, 60000);
     document.addEventListener('visibilitychange', tick);
@@ -45,16 +58,17 @@ export default function NotificationsBell() {
       clearInterval(id);
       document.removeEventListener('visibilitychange', tick);
     };
-  }, []);
+  }, [inDocs]);
 
-  const due = getDueReminders(reminders);
+  const due = getDueReminders(inDocs ? reminders.filter((rm) => !!currentUser?.agentCode && rm.forAgent === currentUser.agentCode) : reminders);
   const duePaged = paginate(due, page, PER_PAGE);
   const unread = notifications.filter((n) => !n.read).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const unreadPaged = paginate(unread, notifPage, PER_PAGE);
-  const latestComment = findLatestComment(companyMeta, records);
+  const latestComment = inDocs ? null : findLatestComment(companyMeta, records);
 
-  function goTo(id, tab) {
+  function goTo(id, tab, sub) {
     if (id === null) router.push('/messages');
+    else if (tab === 'proforma') router.push('/documents/proformas/' + encodeURIComponent(id) + (sub ? '?tab=' + sub : ''));
     else openProfile(id, false, tab);
     setOpen(false);
   }
@@ -75,7 +89,7 @@ export default function NotificationsBell() {
                 const rec = records.find((r) => custKey(r.company) === n.custKey);
                 return (
                   <div className="crm-notif-item" key={n.id}>
-                    <div className="crm-notif-item-main" onClick={() => (n.type === 'mention' ? goTo(null) : rec && goTo(rec.id, n.type === 'comment' ? 'correspondence' : 'form'))}>
+                    <div className="crm-notif-item-main" onClick={() => (n.type === 'mention' ? goTo(null) : n.type === 'proforma' && n.custKey ? goTo(n.custKey, 'proforma', String(n.text || '').includes('در مکاتبات پیش‌فاکتور') ? 'comments' : undefined) : rec && goTo(rec.id, n.type === 'comment' ? 'correspondence' : 'form'))}>
                       <div className="crm-notif-item-company">{n.type === 'mention' ? 'پیام‌رسان' : (n.company || '-')}</div>
                       <div className="crm-notif-item-text">{n.text}</div>
                       <div className="crm-notif-item-meta">{Utils.formatTs(n.createdAt, calendar)}</div>
@@ -91,12 +105,12 @@ export default function NotificationsBell() {
           )}
           <div className="crm-notif-dropdown-title">یادآوری‌های سررسیدشده</div>
           {!due.length ? (
-            <div className="crm-notif-empty">🎉 پیشنهاد تماسی نیست — همه پیگیری‌ها به‌روزن</div>
+            <div className="crm-notif-empty">{inDocs ? 'یادآوری سررسیدشده‌ای نیست' : '🎉 پیشنهاد تماسی نیست — همه پیگیری‌ها به‌روزن'}</div>
           ) : duePaged.pageItems.map((rm) => {
             const rec = records.find((r) => custKey(r.company) === rm.custKey);
             return (
               <div className="crm-notif-item" key={rm.id}>
-                <div className="crm-notif-item-main" onClick={() => rec && goTo(rec.id)}>
+                <div className="crm-notif-item-main" onClick={() => (rm.ref ? goTo(rm.ref, 'proforma', 'reminders') : rec && goTo(rec.id))}>
                   <div className="crm-notif-item-company">{rm.company}{rm.forAgent ? ' — ' + coordLabel(rm.forAgent) : ''}</div>
                   {rm.text && <div className="crm-notif-item-text">{rm.text}</div>}
                   <div className="crm-notif-item-meta">{formatDisplayDate(Utils.fromISODate(rm.dueDate), calendar)}{rm.dueTime ? ' — ' + rm.dueTime : ''}</div>

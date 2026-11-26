@@ -8,7 +8,9 @@ import { coordLabel } from '../../lib/filters.js';
 
 const ROLE_OPTS = [{ value: 'admin', label: 'مدیر' }, { value: 'developer', label: 'توسعه‌دهنده' }, { value: 'manager', label: 'سرپرست بخش' }, { value: 'agent', label: 'کارشناس' }];
 
-const empty = { username: '', displayName: '', email: '', agentCode: '', department: '', role: 'agent', password: '', active: true };
+const ACCESS_OPTS = [{ value: 'crm', label: 'مدیریت مشتریان' }, { value: 'documents', label: 'اسناد صادراتی' }, { value: 'both', label: 'هر دو میزکار' }];
+
+const empty = { username: '', displayName: '', email: '', agentCode: '', department: '', role: 'agent', access: 'crm', password: '', active: true };
 
 // create and edit share the same <Modal> chrome for UI consistency (same pattern as AddLeadForm)
 export default function UserFormModal({ open, user, currentUserId, isElevated, departments = [], onSubmit, onCancel }) {
@@ -31,6 +33,7 @@ export default function UserFormModal({ open, user, currentUserId, isElevated, d
         agentCode: user.agentCode || '',
         department: user.department || '',
         role: user.role || 'agent',
+        access: user.access || 'crm',
         password: '',
         active: user.active !== false,
       }
@@ -51,7 +54,7 @@ export default function UserFormModal({ open, user, currentUserId, isElevated, d
           email: f.email.trim(),
           agentCode: f.agentCode.trim().toUpperCase(),
           department: f.department.trim(),
-          ...(isSelf ? {} : { role: f.role, active: f.active }),
+          ...(isSelf ? {} : { access: f.role === 'admin' || f.role === 'developer' ? 'both' : f.access, role: f.role, active: f.active }),
         };
       if (f.password) patch.password = f.password;
       onSubmit(patch);
@@ -64,6 +67,7 @@ export default function UserFormModal({ open, user, currentUserId, isElevated, d
         agentCode: f.agentCode.trim().toUpperCase(),
         department: f.department.trim(),
         role: f.role,
+        access: f.role === 'admin' || f.role === 'developer' ? 'both' : f.access,
         password: f.password,
         active: f.active,
       });
@@ -122,6 +126,14 @@ export default function UserFormModal({ open, user, currentUserId, isElevated, d
             <input className="crm-input" value={ROLE_OPTS.find((o) => o.value === f.role)?.label || f.role} disabled title="نقش حساب خودتان قابل تغییر نیست" />
           ) : (
             <Dropdown value={f.role} onChange={set('role')} options={ROLE_OPTS} placeholder="انتخاب کنید" />
+          )}
+        </div>
+        <div className="crm-field">
+          <label>دسترسی به میزکار *</label>
+          {fieldsLocked || isSelf || f.role === 'admin' || f.role === 'developer' ? (
+            <input className="crm-input" value={f.role === 'admin' || f.role === 'developer' ? 'هر دو میزکار' : ACCESS_OPTS.find((o) => o.value === f.access)?.label || f.access} disabled title="این فیلد قابل تغییر نیست" />
+          ) : (
+            <Dropdown value={f.access} onChange={set('access')} options={ACCESS_OPTS} placeholder="انتخاب کنید" />
           )}
         </div>
         <div className="crm-field">

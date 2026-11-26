@@ -50,3 +50,6 @@ next-env.d.ts
 /.claude/settings.local.json
 /.claude/tmp/
 /.claude/hooks/.state/
+
+# document uploads (persistent path on the server)
+/uploads

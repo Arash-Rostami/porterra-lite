@@ -3,6 +3,15 @@ import { handle } from '@/lib/apiHandler.js';
 import { requireElevated } from '@/lib/auth.js';
 import { tryOp } from '@/lib/serverOps.js';
 import { parseOrThrow, CategoryUpdate, Id } from '@/lib/models.js';
+import { DOCS_CATEGORY_ID } from '@/lib/queries.js';
+
+function assertNotReserved(id) {
+  if (id === DOCS_CATEGORY_ID) {
+    const err = new Error('این دسته‌بندی رزرو شده است');
+    err.code = 'VALIDATION';
+    throw err;
+  }
+}
 
 function dupToValidation(err) {
   if (err && err.code === 'ER_DUP_ENTRY') {
@@ -17,6 +26,7 @@ export const PATCH = handle(async (req, ctx) => {
   await requireElevated();
   const { id: rawId } = await ctx.params;
   const id = parseOrThrow(Id, rawId);
+  assertNotReserved(id);
   const body = await req.json();
   const patch = parseOrThrow(CategoryUpdate, body.patch);
   try {
@@ -31,6 +41,7 @@ export const DELETE = handle(async (req, ctx) => {
   await requireElevated();
   const { id: rawId } = await ctx.params;
   const id = parseOrThrow(Id, rawId);
+  assertNotReserved(id);
   try {
     await tryOp('deleteCategory', { id });
   } catch (err) {

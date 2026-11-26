@@ -6,7 +6,7 @@ Deployment reference for `porterra-lite` on Chabokan's "next" platform.
 - Chabokan **"next"** service, name `porterra-lite`.
 - Chabokan builds with the project's own `next@16.3.0` (Turbopack): `npm ci` → `next build` → `next start`. Node ≥20 (see `engines.node` in `package.json`).
 - `proxy.js` is recognized as "Proxy (Middleware)" — edge auth redirect works.
-- Plan: **پایه** (0.5 GB RAM / 0.5 CPU) is enough for <10 users (the DB lives on a separate 4 GB / 2 CPU container). Bump to **برنز** (1 GB) only on OOM during `.xlsx` import or build.
+- Plan: at least **1 GB RAM / 1 CPU** for the web service (the old **پایه** 0.5 GB / 0.5 CPU is too small now: `next build`, `xlsx` imports and the larger client bundle are the heavy moments; Documents PDFs are built in the browser, not on the server). The DB lives on a separate 4 GB / 2 CPU container.
 
 ## Deploy flow (the one that works)
 
@@ -46,6 +46,7 @@ Set in the Chabokan dashboard, never in files. Applied at container start — **
 
 ## What uploads / what stays local
 - `.gitignore` keeps `node_modules`, `.next`, `.env*`, `.porterra`, `.claude/tmp` off the server. Only source goes up — no secrets in files.
+- **`uploads/` is the opposite: it holds real user files and must survive deploys.** Add it as a permanent path (مسیر دائمی) in the PaaS panel and never remove that entry (removing it deletes its files on the next deploy). It is not in git (`/uploads` in `.gitignore`) and is not part of a database dump, so back it up with every database backup and restore the two together. Location can be changed with `DOCS_UPLOAD_DIR` (a different mount path), default `uploads` next to `package.json`.
 - `.porterra/` (offline queue + snapshot) is runtime state. Chabokan "next" FS may reset on redeploy; for <10 users on a reliable cloud DB, best-effort offline is fine (the queue only fills when the DB is unreachable, which is rare).
 
 ## DB schema — categories table
@@ -55,6 +56,35 @@ was added with 2 seeded base categories (CAT-chempoly = "Chemical/Polymer", CAT-
 The legacy free-text `category` column on products/contacts is deliberately retained (never
 dropped) and is write-synced from `category_id` on every save, for legacy/external consumers
 that still read it directly. Full migration history: `db/README.md`'s "Migration history" section.
+
+## Documents workspace deployment
+
+New uploads (logos, stamps, receipts, BOL images) are written to `uploads/documents/<attachment id>` under the app folder (override with `DOCS_UPLOAD_DIR`); the DB row keeps only the metadata and an empty `data`. **`uploads` must be a permanent path (مسیر دائمی) in the PaaS — never remove it, its files are deleted on the next deploy.** Backups are two parts, the database dump and the `uploads` folder; keep them together. Images that came with the 2026-11-26 data import stay in the `attachments.data` column; reads use the disk file first and fall back to `data`. `/uploads` is in `.gitignore`. `.porterra/` stays best-effort (see above).
+
+0. **Before anything:** the local browser pass is done and `npm test` is green. Nothing else (palettes, login images, disk uploads) needs a server step.
+1. **Backup** the production database (phpMyAdmin → Export → SQL) and confirm the backup restores. Once files exist on disk, also back up the `uploads` folder with it.
+2. In the PaaS confirm the permanent path `uploads` exists (it does not need any other setting). `max_allowed_packet` only matters when loading data that holds images in `attachments.data` (8 MB is plenty; new uploads no longer travel through the DB).
+3. Run `db/production-documents.sql` in phpMyAdmin in **one** submission (SQL tab, production database selected). Read the verification output against the expected result printed beside each query; if phpMyAdmin shows only the last result set, run section 4 (Verification) of the file again as a second submission. Deploy only when it matches.
+4. Environment variables: **none new** (no AI key; the `SSO_*` variables are unchanged).
+5. `chabok deploy`, then `chabok service restart -s porterra-lite` (restart twice if the scaffold gotcha above appears).
+6. In the Users screen set «دسترسی به میزکار» per user (`crm` is the default for everyone existing; admin/developer always have both). There is no CLI flag for it (`scripts/create-user.mjs` has no `--access`); new users are created `crm` and changed on that screen.7. First upload test: as an admin, upload an issuer logo of about 1.9 MB (Documents → صادرکنندگان). Use a **WebP or GIF** file of that size (the upload field re-encodes and downscales PNG/JPEG over about 512 KB in the browser). Then verify the file exists under `uploads/documents/` and is shown back in the screen; then redeploy once and confirm it is still there (proves the permanent path works).
+8. Cache-header check: signed in, `curl -I -b <session cookie> https://<host>/documents/land.json` and `/documents/hs.json` must show `Cache-Control: private, max-age=86400`. Unverified until run once on the deployed server.
+9. Data import: **done once on 2026-11-26** (45 proformas, 71 payments, 21 consignees, 3 issuers, products under `CAT-documents`, via a generated SQL file; the importer script was removed afterwards). To reproduce the data on another server, restore the production backup (database + the `uploads` folder) — do not restore a local dump: it carries test rows and `payments.recorded_by` holds local `users.id` values. Imported rows have `imp-` ids; the removal SQL is in `db/README.md`.
+10. Rollback is a separate, destructive file: `db/production-documents-rollback.sql` (backup first — database AND the `uploads` folder; one submission; it does not touch the files, delete `uploads/documents/` by hand afterwards if you want them gone). Redeploy the **previous build first**, then run the file (the new build selects `users.access` and fails on every request once the column is gone). The file deactivates documents-only users (`access='documents'`, not admin/developer) so they do not become full-scope CRM users; re-enable them by hand if wanted.
+
+### Browser/runtime checklist for the owner (never run in a browser yet)
+
+1. Sign in as a documents-only, a CRM-only and a both-access user: chooser on `/`, header switcher (both-access only), bell contents per workspace, `/messages` renders the right shell.
+2. Issuer logo upload (~1.9 MB WebP/GIF, see step 7); then proforma create / edit / approve; payment with receipt; an interrupted upload shows the «پرداخت نیمه‌کاره» banner and «ادامه ثبت» / «لغو و حذف» work; BOL add / save / draft approval / image.
+3. Print PI / CI / PL / BOL with and without the browser's «Background graphics» option, download the PDF, and a blocked pop-up shows the toast.
+4. Excel exports (proformas list, report builder).
+5. DevTools → Network: `/documents/land.json` and `/documents/hs.json` show `Cache-Control: private, max-age=86400`, and the second load comes from cache.
+6. Shipping map: hit-testing at each font scale and in RTL (pop-up position), touch scrolling past the map.
+7. Calendar: create a reminder on a proforma (an agent cannot assign it to someone else), see it in the bell and in «کار فوری».
+8. Both-access user: CRM → Documents → CRM; proforma reminders stay out of the CRM lists.
+9. Stop MySQL: Documents shows «پایگاه داده در دسترس نیست» and retries, a proforma reminder is refused, CRM offline mode still works.
+10. Phone width and dark mode on the dashboard, customers, reports, calendar, tariff and map screens.
+11. Palettes: the swatch picker in the header, on `/login` and on the chooser; pick each of the 6 colours in light and dark; the choice survives a reload and is the same in CRM and Documents; a fresh browser opens in فولادی; the Documents charts and map recolour; the login image (light and dark variants) sits behind the card without hiding it.
 
 ## CLI quick reference
 - `chabok login` — sign in

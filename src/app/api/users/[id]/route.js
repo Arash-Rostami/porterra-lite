@@ -6,7 +6,7 @@ import { findUserByEmail, updateUser, deleteUser, findDepartmentByNormalizedName
 import { encryptString } from '@/lib/crypto.js';
 
 export const PATCH = handle(async (req, ctx) => {
-  const actor = await requireUser();
+  const actor = await requireUser('any');
   const { id: rawId } = await ctx.params;
   const targetId = parseOrThrow(Id, rawId);
   const elevated = isElevated(actor);
@@ -18,6 +18,7 @@ export const PATCH = handle(async (req, ctx) => {
   if (!elevated) u = { email: u.email, password: u.password };
   if (isSelf && u.role !== undefined) throw new Error('VALIDATION: نقش حساب خودتان قابل تغییر نیست');
   if (isSelf && u.active !== undefined) throw new Error('VALIDATION: وضعیت حساب خودتان قابل تغییر نیست');
+  if (isSelf && u.access !== undefined) throw new Error('VALIDATION: دسترسی حساب خودتان قابل تغییر نیست');
 
   if (u.email !== undefined && u.email !== null) {
     const existing = await findUserByEmail(u.email);
@@ -33,6 +34,7 @@ export const PATCH = handle(async (req, ctx) => {
   if (u.agentCode !== undefined) queryPatch.agentCode = u.agentCode;
   if (u.department !== undefined) queryPatch.department = u.department;
   if (u.role !== undefined) queryPatch.role = u.role;
+  if (u.access !== undefined) queryPatch.access = u.access;
   if (u.active !== undefined) queryPatch.active = u.active;
   if (u.password) queryPatch.passwordCipher = encryptString(u.password);
   await updateUser(targetId, queryPatch);

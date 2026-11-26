@@ -6,7 +6,7 @@ import DateField from '../ui/DateField.jsx';
 import ProductField from './ProductField.jsx';
 import CompanyActivityTabs, { COMPANY_ACTIVITY_TABS } from '../customer/CompanyActivityTabs.jsx';
 import Utils from '../../lib/utils.js';
-import { coordLabel, coordClass, statusBadgeInfo, scopedCoordOptions, RESULT_OPTS, TEMP_OPTS, SOURCE_OPTS, sourceSuggestions } from '../../lib/filters.js';
+import { coordLabel, coordClass, statusBadgeInfo, scopedCoordOptions, withCurrentCoord, RESULT_OPTS, TEMP_OPTS, SOURCE_OPTS, sourceSuggestions } from '../../lib/filters.js';
 import { companies, isCall } from '../../lib/companies.js';
 import { useStore, custKey, updateRecord, setCompanyTemperature, deleteRecordWithLog, addRecords, addChangeLogEntry, addReminder, getUnifiedFeed, deleteCompany, renameCompany, addRecord } from '../../lib/store.js';
 import { confirm } from '../../lib/confirm.js';
@@ -53,7 +53,7 @@ export default function LeadProfileModal({ recordId, records, companyMeta, remin
   const [quickOpen, setQuickOpen] = useState(false);
   const [quick, setQuick] = useState(() => (rec ? {
     ...emptyQuickCall,
-    coordinator: rec.coordinator || '', name: rec.name || '', phone: rec.phone || '',
+    coordinator: scopedCoordOptions(currentUser, true).some((o) => o.value === rec.coordinator) ? rec.coordinator : '', name: rec.name || '', phone: rec.phone || '',
     product: rec.product || '', categoryId: rec.categoryId || '', source: isElevatedUser || SOURCE_OPTS.includes(Utils.normSpace(rec.source)) ? (rec.source || '') : '',
     date: Utils.toISODate(Utils.todayDdMmYyyy()),
   } : emptyQuickCall));
@@ -188,7 +188,7 @@ export default function LeadProfileModal({ recordId, records, companyMeta, remin
   }
 
   async function submitQuickCall() {
-    const coordinatorSel = quick.coordinator || rec.coordinator;
+    const coordinatorSel = quick.coordinator || (scopedCoordOptions(currentUser, true).some((o) => o.value === rec.coordinator) ? rec.coordinator : '');
     if (!coordinatorSel) { toast('کارشناس رو انتخاب کن'); return; }
     if (quick.result === 'غیرفعال' && !quick.deactivateReason.trim()) { toast('برای غیرفعال کردن، دلیل الزامی است'); return; }
     if (!quick.product.trim() || !quick.categoryId) { toast('محصول و دسته محصول الزامی است'); return; }
@@ -243,7 +243,7 @@ export default function LeadProfileModal({ recordId, records, companyMeta, remin
           <div className="crm-profile-tab-content">
           {mainTab === 'form' && (
           <div className="crm-form-grid">
-            <div className="crm-field"><label>کارشناس</label><Dropdown value={form.coordinator} onChange={set('coordinator')} options={scopedCoordOptions(currentUser)} placeholder="انتخاب کنید" /></div>
+            <div className="crm-field"><label>کارشناس</label><Dropdown value={form.coordinator} onChange={set('coordinator')} options={withCurrentCoord(scopedCoordOptions(currentUser, true), form.coordinator)} placeholder="انتخاب کنید" /></div>
             <div className="crm-field -span2"><label>نام شرکت</label><input className="crm-input" value={form.company} onChange={setInput('company')} maxLength={255} />{errors.company && <span className="crm-field-error">{errors.company}</span>}</div>
             <div className="crm-field"><label>نام مخاطب</label><input className="crm-input" value={form.name} onChange={setInput('name')} maxLength={255} /></div>
             <div className="crm-field"><label>تلفن</label><input className="crm-input crm-mono" value={form.phone} onChange={setInput('phone')} maxLength={128} /></div>
@@ -285,7 +285,7 @@ export default function LeadProfileModal({ recordId, records, companyMeta, remin
             {quickOpen && (
               <div className="crm-quickcall-form -open">
                 <div className="crm-form-grid">
-                  <div className="crm-field"><label>کارشناس</label><Dropdown value={quick.coordinator} onChange={(v) => setQuick({ ...quick, coordinator: v })} options={scopedCoordOptions(currentUser)} placeholder="انتخاب کنید" /></div>
+                  <div className="crm-field"><label>کارشناس</label><Dropdown value={quick.coordinator} onChange={(v) => setQuick({ ...quick, coordinator: v })} options={scopedCoordOptions(currentUser, true)} placeholder="انتخاب کنید" /></div>
                   <div className="crm-field"><label>نام مخاطب</label><input className="crm-input" value={quick.name} onChange={(e) => setQuick({ ...quick, name: e.target.value })} /></div>
                   <div className="crm-field"><label>تلفن</label><input className="crm-input crm-mono" value={quick.phone} onChange={(e) => setQuick({ ...quick, phone: e.target.value })} /></div>
                   <div className="crm-field"><label>محصول</label><ProductField value={quick.product} onChange={(v) => setQuick({ ...quick, product: v })} onCategorySelect={(cid) => setQuick((s) => (s.categoryId ? s : { ...s, categoryId: cid }))} /></div>

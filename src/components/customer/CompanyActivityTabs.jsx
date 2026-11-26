@@ -22,7 +22,7 @@ export const COMPANY_ACTIVITY_TABS = [
   { key: 'reminders', label: 'یادآوری‌ها' },
 ];
 
-export default function CompanyActivityTabs({ custKey, company, tab, reminders, onMarkReminderDone, onOpenRecord, currentUser, currentUserName }) {
+export default function CompanyActivityTabs({ custKey, company, tab, reminders, onMarkReminderDone, onOpenRecord, currentUser, currentUserName, feed, onAddComment, refId, agentOptions }) {
   const calendar = useUiStore((u) => u.calendar);
   const [commentText, setCommentText] = useState('');
   const [editId, setEditId] = useState(null);
@@ -33,25 +33,31 @@ export default function CompanyActivityTabs({ custKey, company, tab, reminders, 
   const [addOpen, setAddOpen] = useState(false);
   const [newReminder, setNewReminder] = useState(emptyNewReminder);
 
-  const feed = custKey ? getUnifiedFeed(custKey) : [];
-  const changelogItems = feed.filter((i) => i.type === 'change');
-  const correspondenceItems = feed.filter((i) => i.type === 'comment');
+  const subject = refId ? 'این پیش‌فاکتور' : 'این شرکت';
+  const unified = !feed && custKey ? getUnifiedFeed(custKey) : [];
+  const changelogItems = unified.filter((i) => i.type === 'change');
+  const correspondenceItems = feed || unified.filter((i) => i.type === 'comment');
   const companyReminders = (reminders || [])
-    .filter((rm) => rm.custKey === custKey && !rm.done)
+    .filter((rm) => (refId ? rm.ref === refId : rm.custKey === custKey) && !rm.done)
     .sort((a, b) => (Utils.parseDate(Utils.fromISODate(a.dueDate)) || 0) - (Utils.parseDate(Utils.fromISODate(b.dueDate)) || 0));
 
   const changelogPaged = paginate(changelogItems, changelogPage, PAGE_SIZE);
   const correspondencePaged = paginate(correspondenceItems, correspondencePage, PAGE_SIZE);
   const reminderPaged = paginate(companyReminders, reminderPage, PAGE_SIZE);
 
-  function submitComment() {
+  async function submitComment() {
     if (!commentText.trim()) { toast('متن نظر خالیه'); return; }
+    if (onAddComment) {
+      try { await onAddComment(commentText.trim()); } catch { return; }
+      setCommentText('');
+      return;
+    }
     addComment(custKey, commentText.trim(), currentUserName);
     setCommentText('');
     toast('نظر ثبت شد');
   }
 
-  const canEditComment = (item) => !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'developer' || item.author === currentUserName);
+  const canEditComment = (item) => !feed && !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'developer' || item.author === currentUserName);
 
   function saveEdit() {
     if (!editText.trim()) { toast('متن نظر خالیه'); return; }
@@ -67,12 +73,14 @@ export default function CompanyActivityTabs({ custKey, company, tab, reminders, 
   function submitNewReminder() {
     if (!newReminder.date) { toast('تاریخ یادآوری الزامی است'); return; }
     const forAgent = newReminder.for || currentUser?.agentCode || null;
+    if (refId && !forAgent) { toast('برای ثبت یادآوری، کارشناس را انتخاب کنید'); return; }
     addReminder({
       id: 'REM-' + Date.now() + '-' + Math.floor(Math.random() * 10000),
-      custKey, company: company || null, dueDate: newReminder.date, dueTime: newReminder.time || null,
+      custKey: refId ? null : custKey, company: company || null, dueDate: newReminder.date, dueTime: newReminder.time || null,
       forAgent, text: newReminder.text.trim() || null, createdAt: Date.now(), done: false,
+      ...(refId && { ref: refId }),
     });
-    addChangeLogEntry(custKey, `یادآوری برای ${newReminder.date}${newReminder.time ? ' ساعت ' + newReminder.time : ''} ثبت شد`, currentUserName);
+    if (!refId) addChangeLogEntry(custKey, `یادآوری برای ${newReminder.date}${newReminder.time ? ' ساعت ' + newReminder.time : ''} ثبت شد`, currentUserName);
     setNewReminder(emptyNewReminder);
     setAddOpen(false);
     toast('یادآوری ثبت شد');
@@ -82,7 +90,7 @@ export default function CompanyActivityTabs({ custKey, company, tab, reminders, 
     return (
       <div className="crm-profile-block -notop">
         <div className="crm-feed-list">
-          {!changelogItems.length ? <div className="crm-feed-empty">هنوز تغییری برای این شرکت ثبت نشده</div> : changelogPaged.pageItems.map((item) => (
+          {!changelogItems.length ? <div className="crm-feed-empty">هنوز تغییری برای {subject} ثبت نشده</div> : changelogPaged.pageItems.map((item) => (
             <div className="crm-feed-item -change" key={item.id}>
               <div className="crm-feed-item-head"><b>{item.author || 'سیستم'}</b><span>{Utils.formatTs(item.ts, calendar)}</span></div>
               <div>{item.text}</div>
@@ -102,7 +110,7 @@ export default function CompanyActivityTabs({ custKey, company, tab, reminders, 
           <button type="button" className="crm-btn-primary" onClick={submitComment}><CheckIcon />ثبت نظر</button>
         </div>
         <div className="crm-feed-list">
-          {!correspondenceItems.length ? <div className="crm-feed-empty">هنوز نظری برای این شرکت ثبت نشده</div> : correspondencePaged.pageItems.map((item) => (
+          {!correspondenceItems.length ? <div className="crm-feed-empty">هنوز نظری برای {subject} ثبت نشده</div> : correspondencePaged.pageItems.map((item) => (
             <div className="crm-feed-item -comment" key={item.id}>
               <div className="crm-feed-item-head"><b>{item.author}</b><span>{Utils.formatTs(item.ts, calendar)}</span></div>
               {editId === item.id ? (
@@ -135,11 +143,11 @@ export default function CompanyActivityTabs({ custKey, company, tab, reminders, 
       </div>
       {addOpen && (
         <div className="crm-reminder-block -visible">
-          <label>یادآوری جدید برای این شرکت</label>
+          <label>یادآوری جدید برای {subject}</label>
           <div className="crm-reminder-fields">
             <DateField className="crm-input crm-mono" value={newReminder.date} onChange={(v) => setNewReminder({ ...newReminder, date: v })} />
             <input type="time" className="crm-input crm-mono" value={newReminder.time} onChange={(e) => setNewReminder({ ...newReminder, time: e.target.value })} />
-            <Dropdown value={newReminder.for} onChange={(v) => setNewReminder({ ...newReminder, for: v })} options={scopedCoordOptions(currentUser)} placeholder="برای چه کسی" />
+            <Dropdown value={newReminder.for} onChange={(v) => setNewReminder({ ...newReminder, for: v })} options={agentOptions || scopedCoordOptions(currentUser)} placeholder="برای چه کسی" />
             <textarea className="crm-textarea crm-reminder-note" rows={2} value={newReminder.text} onChange={(e) => setNewReminder({ ...newReminder, text: e.target.value })} placeholder="متن یادآوری (اختیاری)" />
           </div>
           <div className="crm-quickcall-actions">
@@ -149,7 +157,7 @@ export default function CompanyActivityTabs({ custKey, company, tab, reminders, 
         </div>
       )}
       <div className="crm-reminders-list">
-        {!companyReminders.length ? <div className="crm-feed-empty">یادآوری فعالی برای این شرکت نیست</div> : reminderPaged.pageItems.map((rm) => (
+        {!companyReminders.length ? <div className="crm-feed-empty">یادآوری فعالی برای {subject} نیست</div> : reminderPaged.pageItems.map((rm) => (
           <div className="crm-reminder-row" style={{ cursor: onOpenRecord ? 'pointer' : 'default' }} key={rm.id} onClick={() => onOpenRecord && onOpenRecord(rm)}>
             <div className="crm-reminder-main">
               {rm.text && <div className="crm-reminder-text">{rm.text}</div>}

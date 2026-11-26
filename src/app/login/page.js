@@ -1,12 +1,11 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { login } from '../../lib/apiClient.js';
 import { useTheme } from '../../lib/theme.js';
 import ThemeToggle from '../../components/layout/ThemeToggle.jsx';
+import PalettePicker from '../../components/layout/PalettePicker.jsx';
 
 export default function LoginPage() {
-  const router = useRouter();
   const { dark, toggleTheme } = useTheme();
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
@@ -21,7 +20,7 @@ export default function LoginPage() {
     try {
       const res = await login(email, password);
       setPending(false);
-      if (res?.user) return router.replace('/dashboard');
+      if (res?.user) return window.location.assign('/');
       setError(res?.error || 'invalid');
     } catch {
       setPending(false);
@@ -37,10 +36,11 @@ export default function LoginPage() {
     <div className="crm-auth-wrap">
       <div className="crm-auth-theme-toggle">
         <ThemeToggle dark={dark} onToggle={toggleTheme} />
+        <PalettePicker align="start" />
       </div>
       <div className="crm-auth-card">
         <img src={dark ? '/img/logos/logo-dark.png' : '/img/logos/logo-light.png'} alt="PorterrA-lite" className="crm-auth-logo" />
-        <h1 className="crm-auth-title">پنل سرنخ‌ها</h1>
+        <h1 className="crm-auth-title">PorterrA-lite</h1>
         <p className="crm-auth-sub">برای ادامه وارد شوید</p>
         <form onSubmit={onSubmit}>
           <div className="crm-auth-field">

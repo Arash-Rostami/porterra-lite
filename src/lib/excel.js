@@ -1,6 +1,7 @@
 import Utils from './utils.js';
 import { coordLabel, coordCodeFromLabel, effectiveResult, TEMP_OPTS } from './filters.js';
 import { companyKey } from './companies.js';
+import { expertName, statusBadge, transportLabel } from './documents/format.js';
 
 const IMPORT_ALIASES = {
   coordinator: ['coordinator', 'کارشناس', 'هماهنگ کننده', 'هماهنگ\u200cکننده'],
@@ -61,6 +62,72 @@ export async function exportProductsToExcel(products) {
   XLSX.writeFile(wb, fname);
   return { ok: true, count: products.length };
 }
+
+const yesNo = (v) => (v ? 'بله' : 'خیر');
+const hasNot = (v) => (v ? 'دارد' : 'ندارد');
+
+function proformaSheets(records, experts) {
+  const sheets = [{
+    name: 'پیش‌فاکتورها',
+    rows: [['شماره پیش‌فاکتور', 'تاریخ', 'شرکت', 'خریدار', 'کالا', 'مقدار', 'مبلغ', 'ارز', 'وضعیت', 'درصد پیش‌پرداخت', 'پرداخت‌شده', 'مانده قابل تسویه', 'ثبت‌کننده', 'کارشناس پرونده', 'تصمیم‌گیرنده', 'علت رد']]
+      .concat(records.map((r) => [r.number, r.date, r.issuerName, r.buyer, r.goods, r.quantity, r.total, r.currency, statusBadge(r).text, r.advancePct ?? '', r.paid, r.remaining, expertName(experts, r.issuedBy), expertName(experts, r.expert || r.issuedBy), r.decidedBy || '', r.rejectReason || ''])),
+  }];
+  const detailed = records.filter((r) => Array.isArray(r.items));
+  if (!detailed.length) return sheets;
+  const flat = (head, key, row) => [head, ...detailed.flatMap((r) => r[key].map((x, i) => [r.number, r.buyer, ...row(x, i, r)]))];
+  sheets.push(
+    { name: 'اقلام', rows: flat(['شماره پیش‌فاکتور', 'خریدار', 'ردیف', 'کالا', 'گرید', 'تولیدکننده', 'مبدا', 'کد HS', 'واحد', 'مقدار', 'قیمت واحد', 'مبلغ', 'وزن خالص', 'وزن ناخالص'], 'items', (x, i) => [i + 1, x.name, x.grade || '', x.manufacturer || '', x.origin || '', x.hs || '', x.unit || '', x.quantity, x.price, Math.round(x.quantity * x.price * 100) / 100, x.netWeight ?? '', x.grossWeight ?? '']) },
+    { name: 'پرداخت‌ها', rows: flat(['شماره پیش‌فاکتور', 'خریدار', 'نوع', 'تاریخ', 'مبلغ (ارز پیش‌فاکتور)', 'ارز', 'ثبت‌کننده', 'فیش', 'مبلغ اصلی', 'ارز اصلی', 'نرخ (۱ دلار=؟)', 'محل', 'روش'], 'payments', (p, i, r) => [p.category || `مرحله ${i + 1}`, p.date, p.amount, r.currency, p.recordedByName || '', hasNot(p.receipt), p.original, p.currency, p.rate, p.place || '', p.method || '']) },
+    { name: 'بارنامه‌ها', rows: flat(['شماره پیش‌فاکتور', 'خریدار', 'شماره بارنامه', 'روش حمل', 'تاریخ حرکت', 'تاریخ تقریبی رسیدن', 'وضعیت', 'شماره فاکتور', 'شماره پکینگ', 'درفت ارسال شد', 'درفت تأیید شد', 'تصویر بارنامه'], 'bols', (b) => [b.number || '', transportLabel(b.transport || ''), b.shipped || '', b.arrival || '', b.status, b.ciNo || '', b.plNo || '', yesNo(b.draftSentAt), yesNo(b.draftApprovedAt), hasNot(b.image)]) },
+  );
+  return sheets;
+}
+
+export async function exportProformasToExcel(records, experts, name = 'پیش‌فاکتورها') {
+  if (!records.length) return { ok: false, reason: 'empty' };
+  const XLSX = await import('xlsx');
+  const wb = XLSX.utils.book_new();
+  for (const s of proformaSheets(records, experts)) {
+    const ws = XLSX.utils.aoa_to_sheet(s.rows);
+    ws['!cols'] = s.rows[0].map((_, i) => ({ wch: Math.min(40, Math.max(10, ...s.rows.map((r) => String(r[i] ?? '').length))) }));
+    XLSX.utils.book_append_sheet(wb, ws, s.name);
+  }
+  wb.Workbook = { Views: [{ RTL: true }] };
+  const today = new Date();
+  XLSX.writeFile(wb, name.replace(/[\\/:*?"<>|]+/g, '_') + '-' + today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0') + '.xlsx');
+  return { ok: true, count: records.length };
+}
+
+async function saveSheet(rows, sheet, name) {
+  if (rows.length < 2) return { ok: false, reason: 'empty' };
+  const XLSX = await import('xlsx');
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = rows[0].map((_, i) => ({ wch: Math.min(40, Math.max(10, ...rows.map((r) => String(r[i] ?? '').length))) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheet);
+  wb.Workbook = { Views: [{ RTL: true }] };
+  const today = new Date();
+  XLSX.writeFile(wb, name + '-' + today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0') + '.xlsx');
+  return { ok: true, count: rows.length - 1 };
+}
+
+export const exportConsigneesToExcel = (rows) => saveSheet(
+  [['نام', 'شناسه ملی/ثبت', 'ایمیل', 'کد پستی', 'نشانی', 'تاریخ ثبت']].concat(rows.map((c) => [c.name, c.nationalId || '', c.email || '', c.postal || '', c.address || '', c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Tehran' }) : ''])),
+  'گیرندگان',
+  'گیرندگان',
+);
+
+export const exportCustomersToExcel = (rows) => saveSheet(
+  [['خریدار', 'تعداد پیش‌فاکتور', 'تأییدشده USD', 'دریافتی USD', 'مانده USD', 'معوقه USD', 'بیشترین تأخیر (روز)', 'آخرین دریافتی']].concat(rows.map((c) => [c.buyer, c.n, c.usdApproved, c.usdPaid, c.usdRem, c.usdOverdue, c.maxDays, c.lastPay || ''])),
+  'مشتریان',
+  'مشتریان',
+);
+
+export const exportTariffToExcel = (rows) => saveSheet(
+  [['کد تعرفه', 'شرح کالا', 'English', 'حقوق ورودی ٪', 'گروه کالایی', 'اولویت ارزی', 'تعداد ضوابط']].concat(rows.map((t) => [t.code, t.description || '', t.english || '', t.duty ?? '', t.group || '', t.priority ?? '', Array.isArray(t.regulations) ? t.regulations.length : (t.regulations ?? 0)])),
+  'تعرفه',
+  'تعرفه',
+);
 
 export async function downloadImportTemplate() {
   const XLSX = await import('xlsx');

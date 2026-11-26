@@ -46,6 +46,8 @@ let state = {
     agents: [],
     currentUser: null,
     loaded: false,
+    full: false,
+    crmLoaded: false,
     loading: false,
     offline: false,
     queueCount: 0,
@@ -101,11 +103,14 @@ function persist(rollback, actionFn) {
         });
 }
 
-export async function loadAll() {
-    if (typeof window === 'undefined' || state.loaded || state.loading) return;
+let identityTimer = null;
+
+export async function loadAll(scope) {
+    if (typeof window === 'undefined' || state.loading) return;
+    if (state.loaded && (scope === 'identity' ? state.currentUser : state.full)) return;
     state.loading = true;
     try {
-        const res = await loadAllDataAction();
+        const res = await loadAllDataAction(scope);
         if (res && res.unauthorized) return redirectToLogin();
         state.records = (res.data && res.data.records) || [];
         state.companyMeta = (res.data && res.data.companyMeta) || {};
@@ -120,6 +125,8 @@ export async function loadAll() {
         state.offline = !!res.offline;
         state.queueCount = res.queueCount || 0;
         state.loaded = true;
+        state.full = scope !== 'identity';
+        state.crmLoaded = !!(res.data && res.data.records);
         if (state.currentUser) {
             initLeadPrefsForUser(state.currentUser.username);
         }
@@ -127,12 +134,19 @@ export async function loadAll() {
         if (state.offline) toast('حالت آفلاین — پایگاه داده در دسترس نیست');
     } catch (err) {
         if (isUnauthorized(err)) return redirectToLogin();
+        if (scope === 'identity') {
+            toast('اتصال به پایگاه داده ناموفق بود؛ دوباره تلاش می‌شود');
+            clearTimeout(identityTimer);
+            identityTimer = setTimeout(() => loadAll('identity'), 10000);
+            return;
+        }
         state.records = [];
         state.companyMeta = {};
         state.reminders = [];
         state.notifications = [];
         state.offline = true;
         state.loaded = true;
+        state.full = scope !== 'identity';
         emit();
         toast('اتصال به پایگاه داده ناموفق بود');
     } finally {
@@ -155,6 +169,8 @@ export async function logout() {
     setAgentDirectory([]);
     state.currentUser = null;
     state.loaded = false;
+    state.full = false;
+    state.crmLoaded = false;
     state.offline = false;
     state.queueCount = 0;
     resetLeadPrefs();
@@ -494,11 +510,11 @@ export function markReminderDone(id) {
     }, () => markReminderDoneAction(id));
 }
 
-export async function refreshNotifications() {
+export async function refreshNotifications(withReminders = false) {
     if (!state.currentUser) return;
     let res;
     try {
-        res = await getNotifications();
+        res = await getNotifications(withReminders);
     } catch {
         return;
     }
@@ -507,7 +523,9 @@ export async function refreshNotifications() {
     const readLocally = new Set(state.notifications.filter((n) => n.read).map((n) => n.id));
     const next = fresh.map((n) => (readLocally.has(n.id) ? {...n, read: true} : n));
     const same = next.length === state.notifications.length && next.every((n, i) => n.id === state.notifications[i].id && n.read === state.notifications[i].read);
-    if (same) return;
+    const remindersChanged = withReminders && !state.crmLoaded && Array.isArray(res.reminders) && JSON.stringify(res.reminders) !== JSON.stringify(state.reminders);
+    if (remindersChanged) state.reminders = res.reminders;
+    if (same && !remindersChanged) return;
     state.notifications = next;
     emit();
 }
@@ -589,10 +607,11 @@ function scopeRecordsFor(records, agentCode) {
 
 export function useScopedData() {
     const records = useStore((s) => s.records);
-    const reminders = useStore((s) => s.reminders);
+    const allReminders = useStore((s) => s.reminders);
     const notifications = useStore((s) => s.notifications);
     const companyMeta = useStore((s) => s.companyMeta);
     const currentUser = useStore((s) => s.currentUser);
+    const reminders = useMemo(() => (allReminders.some((rm) => rm.ref) ? allReminders.filter((rm) => !rm.ref) : allReminders), [allReminders]);
 
     return useMemo(() => {
         const agentCode = currentUser?.role === 'agent' ? (currentUser?.agentCode || null) : null;

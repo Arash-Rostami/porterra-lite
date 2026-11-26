@@ -40,7 +40,8 @@ function cellValue(r, key) {
     return r[key] || '-';
 }
 
-export default function ReportBuilder({records}) {
+export default function ReportBuilder({records, columns, filters: filterDefs, onFilters, exportName, exportDisabled = false}) {
+    const allCols = columns || REPORT_COLUMNS;
     const calendar = useUiStore((u) => u.calendar);
     const currentUser = useStore((s) => s.currentUser);
     const categories = useStore((s) => s.categories);
@@ -48,7 +49,7 @@ export default function ReportBuilder({records}) {
     const opts = useMemo(() => filterOptionsFrom(records), [records]);
     const categoryOpts = useMemo(() => categories.map((c) => c.name).sort((a, b) => a.localeCompare(b)), [categories]);
     const productOpts = useMemo(() => products.map((p) => p.name).sort((a, b) => a.localeCompare(b)), [products]);
-    const [cols, setCols] = useState(DEFAULT_COLS);
+    const [cols, setCols] = useState(() => columns ? columns.filter((c) => c.default).map((c) => c.key) : DEFAULT_COLS);
     const [colsOpen, setColsOpen] = useState(false);
     const [filters, setFilters] = useState({
         coordinator: '',
@@ -61,18 +62,18 @@ export default function ReportBuilder({records}) {
     });
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(20);
-    const set = (k) => (v) => { setFilters((s) => ({...s, [k]: v})); setPage(1); };
-    const setInput = (k) => (e) => { setFilters((s) => ({...s, [k]: e.target.value})); setPage(1); };
+    const set = (k) => (v) => { const next = {...filters, [k]: v}; setFilters(next); onFilters?.(next); setPage(1); };
     function changePerPage(v) {
         setPerPage(v);
         setPage(1);
     }
 
     const result = useMemo(
-        () => getFiltered(records, {...filters, q: ''}, null, {key: 'date', dir: -1}),
-        [records, filters],
+        () => filterDefs ? records : getFiltered(records, {...filters, q: ''}, null, {key: 'date', dir: -1}),
+        [records, filters, filterDefs],
     );
-    const activeCols = REPORT_COLUMNS.filter((c) => cols.includes(c.key));
+    const activeCols = allCols.filter((c) => cols.includes(c.key));
+    const cellText = (c, r) => c.value ? c.value(r, calendar) : cellValue(r, c.key);
     const {pageItems, totalPages, safePage} = paginate(result, page, perPage);
 
     function toggleCol(key) {
@@ -87,14 +88,14 @@ export default function ReportBuilder({records}) {
         const XLSX = await import('xlsx');
         const rows = result.map((r) => {
             const row = {};
-            for (const c of activeCols) row[c.label] = cellValue(r, c.key);
+            for (const c of activeCols) row[c.label] = c.raw ? c.raw(r, calendar) : cellText(c, r);
             return row;
         });
         const ws = XLSX.utils.json_to_sheet(rows);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'گزارش');
         const today = new Date();
-        XLSX.writeFile(wb, 'گزارش-سفارشی-' + today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0') + '.xlsx');
+        XLSX.writeFile(wb, exportName ? exportName + '.xlsx' : 'گزارش-سفارشی-' + today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0') + '.xlsx');
     }
 
     return (
@@ -102,6 +103,10 @@ export default function ReportBuilder({records}) {
             <div className="crm-section">
                 <div className="crm-section-title">فیلترها</div>
                 <div className="crm-toolbar">
+                    {filterDefs ? filterDefs.map((f) => (
+                        <Dropdown key={f.key} multiple={f.multiple} value={filters[f.key] ?? (f.multiple ? [] : '')} onChange={set(f.key)} options={f.options}
+                                  placeholder={f.placeholder}/>
+                    )) : <>
                     <Dropdown multiple value={filters.coordinator} onChange={set('coordinator')} options={scopedCoordOptions(currentUser)}
                               placeholder="همه کارشناسان"/>
                     <Dropdown multiple value={filters.category} onChange={set('category')} options={categoryOpts}
@@ -112,6 +117,7 @@ export default function ReportBuilder({records}) {
                               placeholder="همه منابع سرنخ"/>
                     <Dropdown multiple value={filters.status} onChange={set('status')} options={STATUS_OPTS}
                               placeholder="همه وضعیت‌ها"/>
+                    </>}
                     <div className="crm-date-range">
                         <DateField className="crm-input crm-mono" value={filters.dateFrom} onChange={set('dateFrom')}/>
                         <span>تا</span>
@@ -121,14 +127,14 @@ export default function ReportBuilder({records}) {
                         <button type="button" className={`crm-cols-toggle${colsOpen ? ' -open' : ''}`} onClick={() => setColsOpen((s) => !s)}>
                             <ChevronIcon />
                             ستون‌های گزارش
-                            {cols.length !== REPORT_COLUMNS.length && <span className="crm-cols-toggle-count">{cols.length}</span>}
+                            {cols.length !== allCols.length && <span className="crm-cols-toggle-count">{cols.length}</span>}
                         </button>
                     </div>
                 </div>
 
                 <div className={`crm-quickcall-form${colsOpen ? ' -open' : ''}`}>
                     <div style={{display: 'flex', flexWrap: 'wrap', gap: '6px 20px'}}>
-                        {REPORT_COLUMNS.map((c) => (
+                        {allCols.map((c) => (
                             <label key={c.key} className="crm-toggle-label" style={{padding: '4px 0'}}>
                                 <input type="checkbox" checked={cols.includes(c.key)}
                                        onChange={() => toggleCol(c.key)}/>
@@ -146,7 +152,7 @@ export default function ReportBuilder({records}) {
                 </div>
                 <div className="crm-toolbar">
                     <div className="crm-table-actions">
-                        <button type="button" className="crm-export-btn" onClick={exportExcel}><DownloadIcon/>خروجی اکسل
+                        <button type="button" className="crm-export-btn" disabled={exportDisabled} onClick={exportExcel}><DownloadIcon/>خروجی اکسل
                         </button>
                     </div>
                 </div>
@@ -158,8 +164,8 @@ export default function ReportBuilder({records}) {
                         <tbody>
                         {!result.length ? (
                             <tr><td colSpan={activeCols.length}><div className="crm-empty">نتیجه‌ای پیدا نشد</div></td></tr>
-                        ) : pageItems.map((r) => (
-                            <tr key={r.id}>{activeCols.map((c) => <td key={c.key}>{c.key === 'phone' ? <PhoneLink phone={r.phone} /> : c.key === 'date' ? (formatDisplayDate(r.date, calendar) || '-') : cellValue(r, c.key)}</td>)}</tr>
+                        ) : pageItems.map((r, i) => (
+                            <tr key={r.id ?? i}>{activeCols.map((c) => <td key={c.key}>{c.render ? c.render(r, calendar) : columns ? cellText(c, r) : c.key === 'phone' ? <PhoneLink phone={r.phone} /> : c.key === 'date' ? (formatDisplayDate(r.date, calendar) || '-') : cellValue(r, c.key)}</td>)}</tr>
                         ))}
                         </tbody>
                     </table>

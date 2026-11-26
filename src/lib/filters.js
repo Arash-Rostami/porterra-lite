@@ -13,17 +13,24 @@ const FAIL_NOTE_PATTERNS = ['یادم نمیاد', 'جواب نداد', 'پاس�
 
 let AGENT_DIRECTORY = {};
 let AGENT_DEPARTMENTS = {};
+let AGENT_DOCS_ONLY = {};
 export function setAgentDirectory(agents) {
   AGENT_DIRECTORY = {};
   AGENT_DEPARTMENTS = {};
+  AGENT_DOCS_ONLY = {};
   for (const a of agents) {
     AGENT_DIRECTORY[a.agentCode] = a.displayName;
     AGENT_DEPARTMENTS[a.agentCode] = a.department || null;
+    if (a.crm === false) AGENT_DOCS_ONLY[a.agentCode] = true;
   }
 }
 
 export function coordLabel(v) {
   return AGENT_DIRECTORY[v] || COORD_LABELS[v] || v;
+}
+
+export function withCurrentCoord(options, value) {
+  return value && !options.some((o) => o.value === value) ? [...options, { value, label: coordLabel(value) }] : options;
 }
 
 export function coordCodeFromLabel(label) {
@@ -35,16 +42,17 @@ export function coordCodeFromLabel(label) {
   return null;
 }
 
-export function coordOptions() {
-  const codes = Object.keys(AGENT_DIRECTORY);
-  if (!codes.length) return COORD_OPTS;
+export function coordOptions(assign = false) {
+  const all = Object.keys(AGENT_DIRECTORY);
+  if (!all.length) return COORD_OPTS;
+  const codes = assign ? all.filter((code) => !AGENT_DOCS_ONLY[code]) : all;
   return codes.sort((a, b) => AGENT_DIRECTORY[a].localeCompare(AGENT_DIRECTORY[b])).map((value) => ({ value, label: AGENT_DIRECTORY[value] }));
 }
 
-export function scopedCoordOptions(currentUser) {
-  if (!currentUser || currentUser.role === 'admin' || currentUser.role === 'developer') return coordOptions();
+export function scopedCoordOptions(currentUser, assign = false) {
+  if (!currentUser || currentUser.role === 'admin' || currentUser.role === 'developer') return coordOptions(assign);
   if (currentUser.role === 'manager') {
-    const codes = Object.keys(AGENT_DIRECTORY).filter((code) => AGENT_DEPARTMENTS[code] === currentUser.department);
+    const codes = Object.keys(AGENT_DIRECTORY).filter((code) => AGENT_DEPARTMENTS[code] === currentUser.department && !(assign && AGENT_DOCS_ONLY[code]));
     return codes.sort((a, b) => AGENT_DIRECTORY[a].localeCompare(AGENT_DIRECTORY[b])).map((value) => ({ value, label: AGENT_DIRECTORY[value] }));
   }
   const code = currentUser.agentCode;

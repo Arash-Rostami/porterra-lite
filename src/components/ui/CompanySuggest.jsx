@@ -3,7 +3,7 @@ import { useState, useRef } from 'react';
 import Utils from '../../lib/utils.js';
 
 // live company typeahead; the text field still works identically without the dropdown
-export default function CompanySuggest({ records, value, onChange, onSelect, onBlur, ...inputProps }) {
+export default function CompanySuggest({ records, value, onChange, onSelect, onBlur, showCount = true, ...inputProps }) {
   const [open, setOpen] = useState(false);
   const blurTimer = useRef(null);
 
@@ -38,7 +38,7 @@ export default function CompanySuggest({ records, value, onChange, onSelect, onB
         {matches.map(([name, count]) => (
           <div key={name} className="crm-suggest-dd-item" onMouseDown={(e) => e.preventDefault()} onClick={() => select(name)}>
             <span>{name}</span>
-            <span className="crm-suggest-dd-meta">{count.toLocaleString('en-US')} رکورد</span>
+            {showCount && <span className="crm-suggest-dd-meta">{count.toLocaleString('en-US')} رکورد</span>}
           </div>
         ))}
       </div>

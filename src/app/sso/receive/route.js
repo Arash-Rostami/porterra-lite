@@ -38,7 +38,7 @@ export async function GET(request) {
     const code = new URL(request.url).searchParams.get('c') ?? '';
     const hit = codes.get(code);
     codes.delete(code);
-    if (!hit) return new Response(null, { status: 303, headers: { Location: '/dashboard', 'cache-control': 'no-store' } });
+    if (!hit) return new Response(null, { status: 303, headers: { Location: '/', 'cache-control': 'no-store' } });
     const row = await getUserById(hit.id);
     if (!row || !row.active) return denied('inactive');
     const user = rowToUser(row);
@@ -76,7 +76,7 @@ export async function POST(request) {
     if (!row.active) return denied('inactive');
 
     const code = randomBytes(24).toString('base64url');
-    codes.set(code, { id: row.id, next: safeNext(next), exp: Date.now() + 30_000 });
+    codes.set(code, { id: row.id, next: safeNext(next, '/'), exp: Date.now() + 30_000 });
     return new Response(null, { status: 303, headers: { Location: `/sso/receive?c=${code}`, 'cache-control': 'no-store' } });
   } catch (err) {
     console.error('sso receive failed', err);

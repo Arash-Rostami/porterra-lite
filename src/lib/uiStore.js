@@ -1,6 +1,7 @@
 'use client';
 import { useSyncExternalStore } from 'react';
 import { OTHER_SOURCES_LABEL } from './filters.js';
+export { WORKSPACES } from './workspaces.js';
 
 const CALENDAR_KEY = 'crm_calendar_pref_v1';
 function readCalendarPref() {
@@ -18,6 +19,16 @@ function readFontScalePref() {
     const v = parseFloat(localStorage.getItem(FONT_SCALE_KEY));
     return Number.isFinite(v) ? v : FONT_SCALE_DEFAULT;
   } catch { return FONT_SCALE_DEFAULT; }
+}
+
+const WORKSPACE_KEY = 'crm_workspace_v1';
+export function readWorkspacePref(username) {
+  if (typeof window === 'undefined' || !username) return null;
+  try { return localStorage.getItem(`${WORKSPACE_KEY}:${username}`); } catch { return null; }
+}
+export function saveWorkspacePref(username, workspace) {
+  if (typeof window === 'undefined' || !username) return;
+  try { localStorage.setItem(`${WORKSPACE_KEY}:${username}`, workspace); } catch {}
 }
 
 export const DEFAULT_FILTERS = { q: '', coordinator: '', category: '', source: '', product: '', status: '', temp: '', dateFrom: '', dateTo: '' };

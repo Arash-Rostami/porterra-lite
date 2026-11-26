@@ -20,11 +20,11 @@ function currentJalaliYear() {
   return jy;
 }
 
-export default function DateField({ value, onChange, className }) {
+export default function DateField({ value, onChange, className, disabled }) {
   const calendar = useUiStore((u) => u.calendar);
 
   if (calendar !== 'jalali') {
-    return <input type="date" className={className} value={value || ''} onChange={(e) => onChange(e.target.value)} />;
+    return <input type="date" className={className} value={value || ''} disabled={disabled} onChange={(e) => onChange(e.target.value)} />;
   }
 
   const { jy, jm, jd } = isoToJalali(value);
@@ -43,9 +43,9 @@ export default function DateField({ value, onChange, className }) {
 
   return (
     <div className="crm-jalali-date">
-      <Dropdown value={jd ? String(jd) : ''} onChange={(v) => emit(jy || baseYear, jm || 1, v ? parseInt(v, 10) : '')} options={dayOpts} placeholder="روز" />
-      <Dropdown value={jm ? String(jm) : ''} onChange={(v) => emit(jy || baseYear, v ? parseInt(v, 10) : '', jd || 1)} options={MONTH_OPTS} placeholder="ماه" />
-      <Dropdown value={jy ? String(jy) : ''} onChange={(v) => emit(v ? parseInt(v, 10) : '', jm || 1, jd || 1)} options={yearOpts} placeholder="سال" />
+      <Dropdown value={jd ? String(jd) : ''} onChange={(v) => emit(jy || baseYear, jm || 1, v ? parseInt(v, 10) : '')} options={dayOpts} placeholder="روز" disabled={disabled} />
+      <Dropdown value={jm ? String(jm) : ''} onChange={(v) => emit(jy || baseYear, v ? parseInt(v, 10) : '', jd || 1)} options={MONTH_OPTS} placeholder="ماه" disabled={disabled} />
+      <Dropdown value={jy ? String(jy) : ''} onChange={(v) => emit(v ? parseInt(v, 10) : '', jm || 1, jd || 1)} options={yearOpts} placeholder="سال" disabled={disabled} />
     </div>
   );
 }

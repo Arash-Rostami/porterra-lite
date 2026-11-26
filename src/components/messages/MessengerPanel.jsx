@@ -102,9 +102,11 @@ export default function MessengerPanel({ records }) {
                 <button type="button" className="crm-btn-ghost" onClick={() => setMoveId(null)}><XCircleIcon />انصراف</button>
               </div>
             ) : (
-              <div className="crm-quickcall-actions">
-                <button type="button" className="crm-btn-ghost" onClick={() => { setMoveId(m.id); setMoveCompany(''); }}>انتقال به مکاتبات سرنخ</button>
-              </div>
+              records.length > 0 && (
+                <div className="crm-quickcall-actions">
+                  <button type="button" className="crm-btn-ghost" onClick={() => { setMoveId(m.id); setMoveCompany(''); }}>انتقال به مکاتبات سرنخ</button>
+                </div>
+              )
             )}
           </div>
         ))}

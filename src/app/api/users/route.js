@@ -44,6 +44,7 @@ export const POST = handle(async (req) => {
     department: u.department ?? null,
     password_cipher: encryptString(u.password),
     role: u.role,
+    access: u.access,
     active: u.active ? 1 : 0,
     last_login: null,
     created_at: Date.now(),

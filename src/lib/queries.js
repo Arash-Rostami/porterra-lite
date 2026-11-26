@@ -29,6 +29,7 @@ import {
 const ph = (n) => Array(n).fill('?').join(',');
 const exec = async (conn, sql, params) => (conn ? (await conn.query(sql, params))[0] : query(sql, params));
 const selectCols = (cols) => cols.map((c) => `\`${c}\``).join(',');
+export const DOCS_CATEGORY_ID = 'CAT-documents';
 const CATEGORY_NAME_SUBQUERY = '(SELECT `name` FROM `categories` WHERE `id`=?)';
 
 const LEAD_SET = LEAD_COLS.filter((c) => c !== 'id');
@@ -89,7 +90,7 @@ export async function findExistingLeadIds(ids, conn) {
 }
 const FOLDED_COMPANY = 'REPLACE(REPLACE(REPLACE(LOWER(`company`), ?, ?), ?, ?), ?, ?)';
 const FOLD_PARAMS = [0x64A, 0x6CC, 0x649, 0x6CC, 0x643, 0x6A9].map((c) => String.fromCharCode(c));
-const escapeLike = (s) => s.replace(/[\\%_]/g, '\\$&');
+export const escapeLike = (s) => s.replace(/[\\%_]/g, '\\$&');
 
 async function companyRowsByKey(columns, key, conn) {
     if (!key) return [];
@@ -116,7 +117,7 @@ export async function renameCompany(oldKey, newName, conn, allowMerge = false, s
     assertRefsInScope(refs, scope);
     const ids = refs.map((r) => r.id);
     if (ids.length) await exec(conn, 'UPDATE `contacts` SET `company`=? WHERE `id` IN (?)', [newName, ids]);
-    await exec(conn, "UPDATE `customer_activity` SET `company_key`=? WHERE `company_key`=? AND `type`<>'message'", [newKey, oldKey]);
+    await exec(conn, "UPDATE `customer_activity` SET `company_key`=? WHERE `company_key`=? AND `type`<>'message' AND `ref` IS NULL", [newKey, oldKey]);
     await exec(conn, 'UPDATE `reminders` SET `cust_key`=?, `company`=? WHERE `cust_key`=?', [newKey, newName, oldKey]);
     await exec(conn, 'UPDATE `notifications` SET `cust_key`=?, `company`=? WHERE `cust_key`=?', [newKey, newName, oldKey]);
 }
@@ -125,7 +126,7 @@ export async function deleteCompany(key, conn, scope = null) {
     assertRefsInScope(refs, scope);
     const ids = refs.map((r) => r.id);
     if (ids.length) await exec(conn, 'DELETE FROM `contacts` WHERE `id` IN (?)', [ids]);
-    await exec(conn, "DELETE FROM `customer_activity` WHERE `company_key`=? AND `type`<>'message'", [key]);
+    await exec(conn, "DELETE FROM `customer_activity` WHERE `company_key`=? AND `type`<>'message' AND `ref` IS NULL", [key]);
     await exec(conn, 'DELETE FROM `reminders` WHERE `cust_key`=?', [key]);
     await exec(conn, 'DELETE FROM `notifications` WHERE `cust_key`=?', [key]);
 }
@@ -174,7 +175,7 @@ export async function deleteLead(id, conn) {
 }
 
 export async function listActivity(conn) {
-    const rows = await exec(conn, `SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`type\`<>'message'`);
+    const rows = await exec(conn, `SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`type\`<>'message' AND \`ref\` IS NULL`);
     return (rows || []).map(rowToActivity);
 }
 export async function listMessages(since, conn) {
@@ -182,7 +183,7 @@ export async function listMessages(since, conn) {
     return (rows || []).map(rowToActivity).reverse();
 }
 export async function getActivityById(id, conn) {
-    const rows = await exec(conn, `SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`id\`=? LIMIT 1`, [id]);
+    const rows = await exec(conn, `SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`id\`=? AND \`ref\` IS NULL LIMIT 1`, [id]);
     return rows && rows[0] ? rowToActivity(rows[0]) : null;
 }
 export async function createActivity(a, conn) {
@@ -213,6 +214,10 @@ export async function deleteActivity(id, conn) {
 
 export async function listReminders(conn) {
     const rows = await exec(conn, `SELECT ${REMINDER_SELECT} FROM \`reminders\``);
+    return (rows || []).map(rowToReminder);
+}
+export async function listRemindersFor(forAgent, conn) {
+    const rows = await exec(conn, `SELECT ${REMINDER_SELECT} FROM \`reminders\` WHERE \`for_agent\`=? AND \`done\`=0`, [forAgent]);
     return (rows || []).map(rowToReminder);
 }
 export async function getReminderById(id, conn) {
@@ -256,8 +261,9 @@ export async function listNotifications(conn) {
     const rows = await exec(conn, `SELECT ${NOTIFICATION_SELECT} FROM \`notifications\``);
     return (rows || []).map(rowToNotification);
 }
-export async function listNotificationsFor(forAgent, conn) {
-    const rows = await exec(conn, `SELECT ${NOTIFICATION_SELECT} FROM \`notifications\` WHERE \`for_agent\`=?`, [forAgent]);
+export async function listNotificationsFor(forAgent, {proforma = true, crm = true} = {}, conn) {
+    const types = crm ? (proforma ? '' : " AND `type`<>'proforma'") : (proforma ? " AND `type` IN ('proforma','mention')" : " AND `type`='mention'");
+    const rows = await exec(conn, `SELECT ${NOTIFICATION_SELECT} FROM \`notifications\` WHERE \`for_agent\`=?${types}`, [forAgent]);
     return (rows || []).map(rowToNotification);
 }
 export async function createNotification(notif, conn) {
@@ -285,11 +291,11 @@ export async function findCompanyOwnerByCustKey(key, conn) {
 export async function loadAllFromDb() {
     const [leadRows, activityRows, reminderRows, notificationRows, productRows, categoryRows, agents] = await Promise.all([
         query(`SELECT ${LEAD_SELECT} FROM \`contacts\``),
-        query(`SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`type\`<>'message'`),
-        query(`SELECT ${REMINDER_SELECT} FROM \`reminders\``),
+        query(`SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`type\`<>'message' AND \`ref\` IS NULL`),
+        query(`SELECT ${REMINDER_SELECT} FROM \`reminders\` WHERE \`ref\` IS NULL`),
         query(`SELECT ${NOTIFICATION_SELECT} FROM \`notifications\``),
-        query(`SELECT ${PRODUCT_SELECT} FROM \`products\``),
-        query(`SELECT ${CATEGORY_SELECT} FROM \`categories\` ORDER BY \`name\``),
+        query(`SELECT ${PRODUCT_SELECT} FROM \`products\` WHERE \`category_id\` IS NULL OR \`category_id\`<>?`, [DOCS_CATEGORY_ID]),
+        query(`SELECT ${CATEGORY_SELECT} FROM \`categories\` WHERE \`id\`<>? ORDER BY \`name\``, [DOCS_CATEGORY_ID]),
         listActiveAgents(),
     ]);
     return {
@@ -304,12 +310,17 @@ export async function loadAllFromDb() {
 }
 
 export async function listActiveAgents(conn) {
-    const rows = await exec(conn, 'SELECT `agent_code`,`display_name`,`department` FROM `users` WHERE `agent_code` IS NOT NULL AND `active`=1 ORDER BY `display_name`');
-    return (rows || []).map((r) => ({agentCode: r.agent_code, displayName: r.display_name, department: r.department || null}));
+    const rows = await exec(conn, "SELECT `agent_code`,`display_name`,`department`,(`role` IN ('admin','developer') OR `access` IN ('crm','both')) AS crm FROM `users` WHERE `agent_code` IS NOT NULL AND `active`=1 ORDER BY `display_name`");
+    return (rows || []).map((r) => ({agentCode: r.agent_code, displayName: r.display_name, department: r.department || null, crm: Boolean(r.crm)}));
 }
 
 export async function listProducts(conn) {
     const rows = await exec(conn, `SELECT ${PRODUCT_SELECT} FROM \`products\``);
+    return (rows || []).map(rowToProduct);
+}
+export async function searchProducts(q, size, conn) {
+    const like = q ? `%${escapeLike(q)}%` : null;
+    const rows = await exec(conn, `SELECT ${PRODUCT_SELECT} FROM \`products\`${like ? ' WHERE `name` LIKE ?' : ''} ORDER BY \`name\` LIMIT ?`, like ? [like, size] : [size]);
     return (rows || []).map(rowToProduct);
 }
 export async function getProductById(id, conn) {
@@ -330,6 +341,8 @@ export async function createProduct(p, conn) {
 const PRODUCT_UPDATE = [
     {k: 'name', col: 'name'},
     {k: 'categoryId', col: 'category_id'},
+    {k: 'unit', col: 'unit'},
+    {k: 'hs', col: 'hs'},
 ];
 export async function updateProduct(id, patch, conn) {
     const sets = [];
@@ -436,6 +449,7 @@ const USER_UPDATE = [
     {k: 'agentCode', col: 'agent_code'},
     {k: 'department', col: 'department'},
     {k: 'role', col: 'role'},
+    {k: 'access', col: 'access'},
     {k: 'passwordCipher', col: 'password_cipher'},
     {k: 'active', col: 'active'},
 ];

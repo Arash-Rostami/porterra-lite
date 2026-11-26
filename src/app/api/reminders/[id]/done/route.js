@@ -6,7 +6,7 @@ import { getReminderById } from '@/lib/queries.js';
 import { parseOrThrow, Id } from '@/lib/models.js';
 
 export const POST = handle(async (req, ctx) => {
-  const user = await requireUser();
+  const user = await requireUser('any');
   const { id: rawId } = await ctx.params;
   const id = parseOrThrow(Id, rawId);
   await checkReminderScope(user, await getReminderById(id));

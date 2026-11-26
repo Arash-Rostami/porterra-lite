@@ -46,7 +46,7 @@ export default function AddLeadForm({ open, records, defaultCoordinator, onSubmi
       if (!lead) return;
       setF((s) => ({
         ...s,
-        coordinator: s.coordinator || lead.coordinator || '',
+        coordinator: s.coordinator || (scopedCoordOptions(currentUser, true).some((o) => o.value === lead.coordinator) ? lead.coordinator : ''),
         name: s.name || lead.name || '',
         phone: s.phone || lead.phone || '',
         product: s.product || lead.product || '',
@@ -114,7 +114,7 @@ export default function AddLeadForm({ open, records, defaultCoordinator, onSubmi
           {currentUser?.role === 'agent' ? (
             <input className="crm-input" value={coordLabel(f.coordinator)} disabled title="این فیلد قابل تغییر نیست" />
           ) : (
-            <Dropdown value={f.coordinator} onChange={set('coordinator')} options={scopedCoordOptions(currentUser)} placeholder="انتخاب کنید" />
+            <Dropdown value={f.coordinator} onChange={set('coordinator')} options={scopedCoordOptions(currentUser, true)} placeholder="انتخاب کنید" />
           )}
         </div>
         <div className="crm-field -span2">

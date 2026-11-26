@@ -5,22 +5,18 @@ import { tryOp } from '@/lib/serverOps.js';
 import { listMessages, listUsers } from '@/lib/queries.js';
 import { parseOrThrow, MessageInput } from '@/lib/models.js';
 import Utils from '@/lib/utils.js';
+import { mentions } from '@/lib/mentions.js';
 
 const CHANNEL = '#public';
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-function mentions(text, name) {
-  return !!name && new RegExp('(^|[\\s(«])@' + escapeRe(name) + '(?=$|[\\s،.,:!؟?)»])').test(text);
-}
 
 export const GET = handle(async (req) => {
-  await requireUser();
+  await requireUser('any');
   const since = Number(new URL(req.url).searchParams.get('since')) || 0;
   return NextResponse.json({ messages: await listMessages(since) });
 });
 
 export const POST = handle(async (req) => {
-  const user = await requireUser();
+  const user = await requireUser('any');
   const { text } = parseOrThrow(MessageInput, await req.json());
   const author = user.displayName || user.username;
   const ts = Date.now();
