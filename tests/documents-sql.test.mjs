@@ -130,9 +130,8 @@ test('SQL fact view matches rules.overdueOf and the urgent measure', { skip }, a
       assert.equal(after.rejected - before.rejected, 1);
       assert.equal(after.cancelled - before.cancelled, 2);
       near(after.usdOverdue - before.usdOverdue, expectedUsd, 'usdOverdue delta');
-      assert.equal(after.urgent - before.urgent, found.reduce((s, r) => s + flagSum(r.urgent), 0));
-
       const flagged = found.filter((r) => flagSum(r.urgent) > 0).map((r) => r.id);
+      assert.equal(after.urgent - before.urgent, flagged.length);
       for (const k of ['u1', 'u2', 'u3', 'u4']) assert.ok(flagged.includes(`zt${k}`), `${k} counts as urgent`);
       for (const k of ['u5', 'u6']) assert.ok(!flagged.includes(`zt${k}`), `${k} does not count as urgent`);
 
@@ -259,6 +258,130 @@ test('list filters: currency, incoterm, destination, multi-status, q, customer s
 
   for (const t of ['proformas', 'consignees']) {
     const [{ n }] = await query(`SELECT COUNT(*) AS n FROM \`${t}\` WHERE id LIKE 'zf%'`);
+    assert.equal(Number(n), 0, `${t} left rows behind`);
+  }
+});
+
+test('months view: per-day rows count cancelled proformas but exclude them from amounts', { skip }, async () => {
+  const R = await import(url('../src/lib/documents/rules.js'));
+  const { withTransaction, query } = await import(url('../src/lib/db.js'));
+  const { getSummary } = await import(url('../src/lib/documents/queries.js'));
+
+  const now = Date.now();
+  const row = (key, o) => ({
+    id: `zm${key}`,
+    number: `zm-${key}`,
+    issuer_id: 'zmissuer',
+    issuer_name: 'zm issuer',
+    buyer: 'zmbuyer',
+    date: R.todayIso(),
+    currency: 'USD',
+    total: 1000,
+    paid: 0,
+    status: 'approved',
+    cancelled: 0,
+    created_at: now,
+    updated_at: now,
+    ...o,
+  });
+
+  const rollback = new Error('rollback');
+  try {
+    await withTransaction(async (conn) => {
+      await conn.query('SET FOREIGN_KEY_CHECKS=0');
+      for (const f of [row('a', {}), row('b', { cancelled: 1, total: 500 })]) await conn.query('INSERT INTO `proformas` SET ?', [f]);
+
+      const { days } = await getSummary({ view: 'months', q: 'zmbuyer' }, conn);
+      assert.equal(days.length, 1);
+      const [day] = days;
+      assert.equal(Number(day.n), 2);
+      near(Number(day.usdTotal), 1000, 'usdTotal excludes cancelled');
+      assert.ok('usdPaid' in day && 'usdRem' in day);
+
+      throw rollback;
+    });
+  } catch (e) {
+    if (e !== rollback) {
+      throw e;
+    }
+  }
+
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM `proformas` WHERE id LIKE 'zm%'");
+  assert.equal(Number(n), 0, 'proformas left rows behind');
+});
+
+test('list search: AND of tokens, BL/CI/PL numbers, item name/HS, literal wildcards', { skip }, async () => {
+  const R = await import(url('../src/lib/documents/rules.js'));
+  const { withTransaction, query } = await import(url('../src/lib/db.js'));
+  const { listProformas, getSummary } = await import(url('../src/lib/documents/queries.js'));
+
+  const now = Date.now();
+  const row = (key, o) => ({
+    id: `zs${key}`,
+    number: `zs-${key}`,
+    issuer_id: 'zsissuer',
+    issuer_name: 'zs issuer',
+    buyer: `zsbuyer ${key}`,
+    date: R.todayIso(),
+    currency: 'USD',
+    total: 1000,
+    paid: 0,
+    status: 'approved',
+    cancelled: 0,
+    created_at: now,
+    updated_at: now,
+    ...o,
+  });
+  const fixtures = [
+    row('a', { supplier: 'zssunpro', contract: 'zs1405' }),
+    row('b', { supplier: 'zssunpro', contract: 'zs1406' }),
+    row('c', { goods: 'zs50%x' }),
+    row('d', { goods: 'zs50_x' }),
+    row('e', { goods: 'zsplain' }),
+  ];
+
+  const rollback = new Error('rollback');
+  try {
+    await withTransaction(async (conn) => {
+      await conn.query('SET FOREIGN_KEY_CHECKS=0');
+      for (const f of fixtures) await conn.query('INSERT INTO `proformas` SET ?', [f]);
+      await conn.query('INSERT INTO `bols` SET ?', [{ id: 'zsbolb', proforma_id: 'zsb', number: 'ZSBL-777', ci_no: 'ZSCI-888', pl_no: 'ZSPL-999', saved: 1 }]);
+      await conn.query('INSERT INTO `proforma_items` SET ?', [{ id: 'zsitemc', proforma_id: 'zsc', position: 0, name: 'zsPolyethylene', hs: '39012000', quantity: 1, price: 1 }]);
+
+      const ids = async (q, extra = {}) => (await listProformas({ page: 1, size: 100, q, ...extra }, conn)).proformas.map((p) => p.id).filter((id) => id.startsWith('zs')).sort().join();
+      const rows = async (q) => (await getSummary({ view: 'rows', page: 1, size: 100, q }, conn)).rows.map((r) => r.id).filter((id) => id.startsWith('zs')).sort().join();
+
+      assert.equal(await ids('zssunpro zs1405'), 'zsa');
+      assert.equal(await ids('zs1405   zssunpro'), 'zsa');
+      assert.equal(await ids('zssunpro zs1405 nomatch'), '');
+      assert.equal(await ids('zssunpro'), 'zsa,zsb');
+
+      for (const n of ['ZSBL-777', 'zsci-888', 'ZSPL-999']) {
+        assert.equal(await ids(n), 'zsb', `list ${n}`);
+        assert.equal(await rows(n), 'zsb', `rows ${n}`);
+      }
+      assert.equal(await ids('zssunpro ZSBL-777'), 'zsb');
+
+      for (const n of ['zspolyethylene', '39012000']) {
+        assert.equal(await ids(n), 'zsc', `list ${n}`);
+        assert.equal(await rows(n), 'zsc', `rows ${n}`);
+      }
+
+      assert.equal(await ids('%'), 'zsc');
+      assert.equal(await ids('_'), 'zsd');
+      assert.equal(await rows('%'), 'zsc');
+      assert.equal(await rows('_'), 'zsd');
+
+      throw rollback;
+    });
+  } catch (e) {
+    if (e !== rollback) {
+      throw e;
+    }
+  }
+
+  for (const t of ['proformas', 'bols', 'proforma_items']) {
+    const [{ n }] = await query(`SELECT COUNT(*) AS n FROM \`${t}\` WHERE id LIKE 'zs%'`);
     assert.equal(Number(n), 0, `${t} left rows behind`);
   }
 });

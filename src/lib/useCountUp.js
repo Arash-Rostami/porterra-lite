@@ -17,7 +17,11 @@ export default function useCountUp(target, duration = 700) {
       else setDisplay(target);
     }
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const done = setTimeout(() => setDisplay(target), duration + 100);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(done);
+    };
   }, [target, duration]);
 
   return display.toLocaleString('en-US');

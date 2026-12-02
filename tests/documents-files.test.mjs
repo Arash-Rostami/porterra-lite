@@ -10,6 +10,8 @@ const base = mkdtempSync(join(tmpdir(), 'docs-files-'));
 process.env.DOCS_UPLOAD_DIR = base;
 const { putFile, getFile, dropFile } = await import(pathToFileURL(root + 'src/lib/documents/files.js').href);
 
+const { isPdf, sniffMime } = await import(pathToFileURL(root + 'src/lib/documents/upload.js').href);
+
 describe('document file storage', () => {
   after(() => rmSync(base, { recursive: true, force: true }));
 
@@ -25,6 +27,13 @@ describe('document file storage', () => {
 
   test('a missing file reads as null, not an error', async () => {
     assert.equal(await getFile('nope'), null);
+  });
+
+  test('isPdf checks the magic bytes and sniffMime still detects a PNG', () => {
+    assert.equal(isPdf(Buffer.from('%PDF-1.4 body')), true);
+    assert.equal(isPdf(Buffer.from('<html></html>')), false);
+    assert.equal(sniffMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d])), 'image/png');
+    assert.equal(sniffMime(Buffer.from('<html>')), null);
   });
 
   test('ids that could escape the folder are refused', async () => {

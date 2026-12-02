@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import Modal from '../ui/Modal.jsx';
 import { toast } from '../ui/Toast.jsx';
 import { CheckIcon, PlusIcon, XCircleIcon } from '../ui/Icon.jsx';
+import { useStore } from '../../lib/store.js';
+import { canAmend } from '../../lib/documents/rules.js';
 import { loadDocSettings, saveSettingsAction } from '../../lib/documents/api.js';
 import { cleanErr } from '../../lib/documents/format.js';
 
@@ -18,6 +20,8 @@ export default function DocSettingsModal({ onSaved, onClose }) {
   const [rows, setRows] = useState(null);
   const [days, setDays] = useState({ advDays: '', balDays: '' });
   const [modes, setModes] = useState('');
+  const [receiptRequired, setReceiptRequired] = useState(true);
+  const user = useStore((s) => s.currentUser);
   const [added, setAdded] = useState({ code: '', rate: '' });
   const [busy, setBusy] = useState(false);
 
@@ -29,6 +33,7 @@ export default function DocSettingsModal({ onSaved, onClose }) {
         setRows(Object.entries(s.fx).map(([code, rate]) => [code, String(rate)]));
         setDays({ advDays: String(s.advDays), balDays: String(s.balDays) });
         setModes(s.transportModes.join('\n'));
+        setReceiptRequired(s.receiptRequired !== false);
       })
       .catch((err) => {
         if (!live) return;
@@ -66,7 +71,7 @@ export default function DocSettingsModal({ onSaved, onClose }) {
     if (transportModes.some((m) => m.length > 64)) { toast('نام هر روش حمل حداکثر ۶۴ نویسه است'); return; }
     setBusy(true);
     try {
-      await saveSettingsAction({ fx, advDays, balDays, transportModes });
+      await saveSettingsAction({ fx, advDays, balDays, transportModes, receiptRequired });
       toast('تنظیمات ذخیره شد');
       onSaved();
       onClose();
@@ -122,6 +127,13 @@ export default function DocSettingsModal({ onSaved, onClose }) {
             <div className="crm-field -solo">
               <label>روش‌های حمل اضافی</label>
               <textarea className="crm-textarea" dir="ltr" rows={3} value={modes} onChange={(e) => setModes(e.target.value)} placeholder="هر روش در یک خط یا با ویرگول جدا شود" />
+            </div>
+            <div className="crm-field -span3">
+              <label className="crm-check-row">
+                <input type="checkbox" checked={receiptRequired} onChange={(e) => setReceiptRequired(e.target.checked)} disabled={!canAmend(user)} title={canAmend(user) ? undefined : 'فقط مدیر سیستم می‌تواند این گزینه را تغییر دهد'} />
+                <span>الزامی بودن فیش پرداخت</span>
+              </label>
+              <div className="crm-required-note">{canAmend(user) ? 'اگر روشن باشد، بدون بارگذاری فیش نمی‌توان پرداخت ثبت کرد. اگر خاموش باشد، فیش اختیاری است.' : 'این گزینه را فقط مدیر سیستم می‌تواند تغییر دهد.'}</div>
             </div>
           </div>
         </>

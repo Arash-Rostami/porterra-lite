@@ -47,7 +47,9 @@ const DOCUMENT_GROUPS = [
   {
     label: null,
     links: [
+      { href: '/documents/overview', label: 'نمای کلی', icon: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v16" /></> },
       { href: '/documents', label: 'داشبورد', icon: <path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z" /> },
+      { href: '/documents/my', label: 'داشبورد من', icon: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></> },
     ],
   },
   {
@@ -59,7 +61,7 @@ const DOCUMENT_GROUPS = [
       { href: '/documents/map', label: 'نقشه حمل', icon: <><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></> },
       { href: '/documents/tariff', label: 'تعرفه گمرکی', icon: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v16" /></> },
       { href: '/documents/assistant', label: 'دستیار', icon: <><circle cx="12" cy="12" r="9" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></> },
-      { href: '/messages', label: 'پیام‌رسان', icon: <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></> },
+      { href: '/documents/messages', label: 'پیام‌رسان', icon: <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></> },
     ],
   },
   {

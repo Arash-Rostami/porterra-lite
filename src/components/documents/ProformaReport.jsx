@@ -80,7 +80,7 @@ export default function ProformaReport({ initial, experts, issuers }) {
       {failed && <div className="crm-empty">بارگذاری گزارش ناموفق بود <button type="button" className="crm-btn-ghost" onClick={retry}>تلاش دوباره</button></div>}
       {stale && !failed && <div className="crm-manual-hint">در حال به‌روزرسانی نتایج...</div>}
       {data.total > data.rows.length && <div className="crm-manual-hint">حداکثر ۵۰۰ ردیف</div>}
-      <ReportBuilder records={data.rows} columns={columns} filters={filters} onFilters={onFilters} exportName="گزارش-پیش‌فاکتورها" exportDisabled={stale} />
+      <ReportBuilder records={data.rows} columns={columns} filters={filters} onFilters={onFilters} exportName="گزارش-پیش‌فاکتورها" exportDisabled={stale} csv />
     </>
   );
 }

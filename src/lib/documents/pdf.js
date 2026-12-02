@@ -1,4 +1,4 @@
-export async function downloadSheetPdf(node, filename) {
+export async function buildSheetPdf(node) {
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas'), import('jspdf')]);
   await Promise.all([...node.querySelectorAll('img')].map((img) => img.decode().catch(() => null)));
   const canvas = await html2canvas(node, {
@@ -28,5 +28,5 @@ export async function downloadSheetPdf(node, filename) {
   }
   canvas.width = 0;
   canvas.height = 0;
-  pdf.save(filename);
+  return { blob: pdf.output('blob'), save: (filename) => pdf.save(filename) };
 }

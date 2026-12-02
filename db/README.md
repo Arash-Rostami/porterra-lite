@@ -159,7 +159,7 @@ this state**. For deployments (production) the canonical script is `production-d
   `presets.owner` is `varchar(64)` (earlier version: 32): `ALTER TABLE presets MODIFY owner varchar(64) NOT NULL DEFAULT '';`.
 - Purely additive; existing columns, tables and the CRM code paths are untouched (a missing `access` value reads as `crm`).
 
-**Rollback:** use `production-documents-rollback.sql` (see below); do not hand-write the drops. Redeploy the **previous build first**, then run the file with a verified backup (one submission). It deactivates documents-only users (`access='documents'`, not admin/developer; re-enable by hand if wanted), drops the documents tables children-first, deletes the `ref` reminders/comments, the `proforma` notifications and the `CAT-documents` products and category, then drops the `ref`, `unit`/`hs` and `access` columns.
+**Rollback:** use `production-documents-rollback.sql` (see below); do not hand-write the drops. Redeploy the **previous build first**, then run the file with a verified backup (one submission). It deactivates documents-only users (`access='documents'`, not admin/developer; re-enable by hand if wanted), drops the documents tables children-first, deletes the `ref` reminders/comments, the `proforma` notifications, the Documents-channel chat (`company_key='#documents'` messages and their `#documents` mention notifications — an older build has no channel filter and would show them in the CRM messenger; other chat messages only lose their proforma link) and the `CAT-documents` products and category, then drops the `ref`, `unit`/`hs` and `access` columns.
 
 ### Production scripts (phpMyAdmin)
 
@@ -167,6 +167,7 @@ this state**. For deployments (production) the canonical script is `production-d
   pre-checks (version, database name, `max_allowed_packet`, collations, what already exists), `CREATE TABLE IF NOT EXISTS`,
   every `ALTER` guarded through `information_schema` (re-runnable after a partial failure), then verification queries with the expected
   result next to each. Run it in **one** phpMyAdmin submission (it uses a session variable) with a backup taken first, and deploy the code only after the verification matches.
+- Saved-copy tables (`generated_docs`, `generated_doc_views`) live in `schema.sql`; a database created before them needs just those two `CREATE TABLE IF NOT EXISTS` statements. Production got them on 2026-12-02, along with two one-off data fixes (the 45 imported proformas moved ADMONT → SUNPRO, one payment date corrected) whose scripts were removed after running; they are data, not schema, so `schema.sql` carries nothing for them. Rollback of the copies = drop the two tables and delete `uploads/documents/gen-*` by hand.
 - `production-documents-rollback.sql` — **destroys all Documents data** (redeploy the previous build first; deactivates documents-only users before dropping `users.access`): drops the documents tables, deletes the `ref` reminders/comments, the
   `proforma` notifications and the products under `CAT-documents` plus that category, then drops `users.access`, `products.unit/hs` and the `ref` columns. Backup first; one submission.
 
@@ -185,7 +186,7 @@ imported issuers/proformas/payments/BOLs (no FK, so they would be orphaned), rem
 
 ```sql
 DELETE FROM reminders         WHERE ref LIKE 'imp-pf-%';
-DELETE FROM customer_activity WHERE ref LIKE 'imp-pf-%';
+DELETE FROM customer_activity WHERE ref LIKE 'imp-pf-%' AND type <> 'message';
 DELETE FROM notifications     WHERE type = 'proforma' AND cust_key LIKE 'imp-pf-%';
 DELETE FROM attachments    WHERE id LIKE 'imp-att-%' OR owner_id LIKE 'imp-%';
 DELETE FROM bols           WHERE id LIKE 'imp-bol-%';

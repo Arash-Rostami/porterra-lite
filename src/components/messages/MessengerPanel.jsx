@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import CompanySuggest from '../ui/CompanySuggest.jsx';
 import { toast } from '../ui/Toast.jsx';
 import { CheckIcon, XCircleIcon } from '../ui/Icon.jsx';
@@ -10,8 +11,9 @@ import Utils from '../../lib/utils.js';
 
 const POLL_MS = 20000;
 const OVERLAP_MS = 10000;
+const NO_RECORDS = [];
 
-export default function MessengerPanel({ records }) {
+export default function MessengerPanel({ records = NO_RECORDS, people, subject, channel = 'crm' }) {
   const calendar = useUiStore((u) => u.calendar);
   const currentUser = useStore((s) => s.currentUser);
   const agents = useStore((s) => s.agents);
@@ -23,10 +25,11 @@ export default function MessengerPanel({ records }) {
   const sinceRef = useRef(0);
   const listRef = useRef(null);
   const author = currentUser?.displayName || currentUser?.username || null;
+  const mentionable = people ? people.map((p) => p.name) : agents.map((a) => a.displayName);
 
   const load = useCallback(async () => {
     try {
-      const res = await getMessages(Math.max(0, sinceRef.current - OVERLAP_MS));
+      const res = await getMessages(Math.max(0, sinceRef.current - OVERLAP_MS), channel);
       const fresh = (res && res.messages) || [];
       if (!fresh.length) return;
       sinceRef.current = Math.max(sinceRef.current, fresh[fresh.length - 1].ts);
@@ -37,7 +40,7 @@ export default function MessengerPanel({ records }) {
       });
     } catch {
     }
-  }, []);
+  }, [channel]);
 
   useEffect(() => {
     load();
@@ -57,9 +60,10 @@ export default function MessengerPanel({ records }) {
   async function submit() {
     const body = text.trim();
     if (!body || sending) return;
+    if (subject?.value.trim() && !subject?.refId) { toast('پیش‌فاکتور را از فهرست پیشنهادی انتخاب کنید'); return; }
     setSending(true);
     try {
-      const res = await sendMessage(body);
+      const res = await sendMessage(body, subject?.refId || undefined, channel);
       if (!res || !res.message) {
         toast('ارسال نشد — ارتباط با پایگاه داده برقرار نیست');
         return;
@@ -67,6 +71,7 @@ export default function MessengerPanel({ records }) {
       sinceRef.current = Math.max(sinceRef.current, res.message.ts);
       setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : prev.concat([res.message])));
       setText('');
+      subject?.onChange('');
     } catch (err) {
       toast('ارسال ناموفق: ' + (err && err.message ? err.message.replace(/^VALIDATION:\s*/, '') : 'خطا'));
     } finally {
@@ -90,11 +95,17 @@ export default function MessengerPanel({ records }) {
   return (
     <div className="crm-section">
       <div className="crm-section-title">پیام‌رسان داخلی</div>
+      {channel === 'documents' && <div className="crm-manual-hint">گفتگوی تیم اسناد — جدا از گفتگوی مدیریت مشتریان</div>}
       <div className="crm-feed-list -scroll" ref={listRef}>
         {!messages.length ? <div className="crm-feed-empty">هنوز پیامی نیست</div> : messages.map((m) => (
           <div className="crm-feed-item -comment" key={m.id}>
             <div className="crm-feed-item-head"><b>{m.author}</b><span>{Utils.formatTs(m.ts, calendar)}</span></div>
             <div className="crm-feed-text">{m.text}</div>
+            {m.ref && m.refNumber && (
+              <div className="crm-badge-row">
+                <Link className="crm-badge -clickable" href={`/documents/proformas/${encodeURIComponent(m.ref)}?tab=comments`}>پیش‌فاکتور <span dir="ltr">{m.refNumber}</span></Link>
+              </div>
+            )}
             {moveId === m.id ? (
               <div className="crm-quickcall-actions">
                 <CompanySuggest records={records} className="crm-input" value={moveCompany} onChange={setMoveCompany} placeholder="شرکت" />
@@ -102,7 +113,7 @@ export default function MessengerPanel({ records }) {
                 <button type="button" className="crm-btn-ghost" onClick={() => setMoveId(null)}><XCircleIcon />انصراف</button>
               </div>
             ) : (
-              records.length > 0 && (
+              channel !== 'documents' && records.length > 0 && (
                 <div className="crm-quickcall-actions">
                   <button type="button" className="crm-btn-ghost" onClick={() => { setMoveId(m.id); setMoveCompany(''); }}>انتقال به مکاتبات سرنخ</button>
                 </div>
@@ -112,10 +123,13 @@ export default function MessengerPanel({ records }) {
         ))}
       </div>
       <div className="crm-badge-row">
-        {agents.map((a) => (
-          <button key={a.agentCode} type="button" className="crm-badge -clickable" onClick={() => mention(a.displayName)}>@{a.displayName}</button>
+        {mentionable.map((name) => (
+          <button key={name} type="button" className="crm-badge -clickable" onClick={() => mention(name)}>@{name}</button>
         ))}
       </div>
+      {subject && (
+        <CompanySuggest records={subject.records} className="crm-input" showCount={false} value={subject.value} onChange={subject.onChange} placeholder={subject.placeholder} />
+      )}
       <div className="crm-comment-form">
         <textarea className="crm-textarea" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="پیام برای همه… با @نام کسی را نام ببرید" maxLength={5000}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }} />

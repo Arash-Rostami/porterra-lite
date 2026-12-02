@@ -539,13 +539,18 @@ export function markNotificationRead(id) {
     }, () => markNotificationReadAction(id));
 }
 
-export function markAllNotificationsRead() {
+export function inWorkspace(n, scope) {
+    const docs = n.type === 'proforma' || (n.type === 'mention' && n.custKey === '#documents');
+    return scope === 'documents' ? docs : scope === 'crm' ? !docs : true;
+}
+
+export function markAllNotificationsRead(scope) {
     const prev = state.notifications;
-    state.notifications = prev.map((n) => ({...n, read: true}));
+    state.notifications = prev.map((n) => (inWorkspace(n, scope) ? {...n, read: true} : n));
     emit();
     persist(() => {
         state.notifications = prev;
-    }, () => markAllNotificationsReadAction());
+    }, () => markAllNotificationsReadAction(scope));
 }
 
 export function addReminder(reminder) {

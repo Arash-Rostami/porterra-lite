@@ -5,13 +5,17 @@ import Dropdown from '../ui/Dropdown.jsx';
 import { toast } from '../ui/Toast.jsx';
 import { SearchIcon, XCircleIcon } from '../ui/Icon.jsx';
 import { updateBolAction } from '../../lib/documents/api.js';
-import { todayIso } from '../../lib/documents/rules.js';
+import SavedCopies from './SavedCopies.jsx';
+import { useStore } from '../../lib/store.js';
+import { canDecide, todayIso } from '../../lib/documents/rules.js';
 import { DOC_TYPES, docType, printUrl } from '../../lib/documents/docs.js';
 import { cleanErr } from '../../lib/documents/format.js';
 
 const DOC_OPTIONS = DOC_TYPES.map((d) => ({ value: d.value, label: d.label }));
 
 export default function DocumentPicker({ rec, onRec, onClose }) {
+  const options = rec.status === 'approved' ? DOC_OPTIONS : DOC_OPTIONS.filter((o) => o.value === 'pi');
+  const user = useStore((s) => s.currentUser);
   const [doc, setDoc] = useState('pi');
   const [bolId, setBolId] = useState(rec.bols.length ? rec.bols[0].id : '');
   const [draft, setDraft] = useState(null);
@@ -65,17 +69,26 @@ export default function DocumentPicker({ rec, onRec, onClose }) {
       open
       onClose={onClose}
       title="اسناد پیش‌فاکتور"
-      width="sm"
+      width="3xl"
       actions={<>
         <a className="crm-btn-primary" href={href} target="_blank" rel="noopener" onClick={go}><SearchIcon />نمایش سند</a>
         <button type="button" className="crm-btn-ghost" onClick={onClose}><XCircleIcon />بستن</button>
       </>}
     >
       <div className="crm-form-grid">
-        <div className="crm-field -solo">
-          <label>نوع سند</label>
-          <Dropdown value={doc} onChange={(v) => { setDoc(v); setDraft(null); }} options={DOC_OPTIONS} placeholder="انتخاب کنید" />
-        </div>
+        {options.length > 1 && (
+          <div className="crm-field -solo">
+            <label>نوع سند</label>
+            <div className="crm-badge-row" role="radiogroup" aria-label="نوع سند">
+              {options.map((o) => (
+                <label key={o.value} className="crm-check-row">
+                  <input type="radio" name="doc-type" checked={doc === o.value} onChange={() => { setDoc(o.value); setDraft(null); }} />
+                  <span>{o.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
         {type.needsBol && (
           <div className="crm-field -solo">
             <label>بارنامه</label>
@@ -91,6 +104,7 @@ export default function DocumentPicker({ rec, onRec, onClose }) {
           </div>
         )}
       </div>
+      <SavedCopies rec={rec} doc={doc} bolId={type.needsBol ? bolId : ''} canSeeViews={canDecide(user)} />
     </Modal>
   );
 }

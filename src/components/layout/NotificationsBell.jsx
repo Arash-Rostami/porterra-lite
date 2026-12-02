@@ -1,7 +1,7 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { getDueReminders, markReminderDone, refreshNotifications, markNotificationRead, markAllNotificationsRead, findLatestComment, custKey, useScopedData, useStore } from '../../lib/store.js';
+import { getDueReminders, markReminderDone, refreshNotifications, markNotificationRead, markAllNotificationsRead, inWorkspace, findLatestComment, custKey, useScopedData, useStore } from '../../lib/store.js';
 import { openProfile } from '../../lib/uiStore.js';
 import { coordLabel } from '../../lib/filters.js';
 import { BellIcon, CheckIcon } from '../ui/Icon.jsx';
@@ -19,7 +19,7 @@ export default function NotificationsBell() {
   const { records, reminders: crmReminders, notifications, companyMeta, currentUser } = useScopedData();
   const allReminders = useStore((s) => s.reminders);
   const inDocs = Utils.inDocsView(usePathname(), currentUser);
-  const reminders = inDocs ? allReminders : crmReminders;
+  const reminders = inDocs ? allReminders.filter((rm) => rm.ref) : crmReminders;
   const wasDocs = useRef(false);
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(1);
@@ -62,12 +62,13 @@ export default function NotificationsBell() {
 
   const due = getDueReminders(inDocs ? reminders.filter((rm) => !!currentUser?.agentCode && rm.forAgent === currentUser.agentCode) : reminders);
   const duePaged = paginate(due, page, PER_PAGE);
-  const unread = notifications.filter((n) => !n.read).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const unread = notifications.filter((n) => !n.read && inWorkspace(n, inDocs ? 'documents' : 'crm')).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const unreadPaged = paginate(unread, notifPage, PER_PAGE);
   const latestComment = inDocs ? null : findLatestComment(companyMeta, records);
 
   function goTo(id, tab, sub) {
-    if (id === null) router.push('/messages');
+    if (id === '#documents') router.push('/documents/messages');
+    else if (id === null) router.push('/messages');
     else if (tab === 'proforma') router.push('/documents/proformas/' + encodeURIComponent(id) + (sub ? '?tab=' + sub : ''));
     else openProfile(id, false, tab);
     setOpen(false);
@@ -84,12 +85,12 @@ export default function NotificationsBell() {
         <div className="crm-notif-dropdown">
           {!!unread.length && (
             <>
-              <div className="crm-notif-dropdown-title">اعلان‌ها <button type="button" className="crm-btn-ghost" onClick={markAllNotificationsRead}><CheckIcon />همه خوانده شد</button></div>
+              <div className="crm-notif-dropdown-title">اعلان‌ها <button type="button" className="crm-btn-ghost" onClick={() => markAllNotificationsRead(inDocs ? 'documents' : 'crm')}><CheckIcon />همه خوانده شد</button></div>
               {unreadPaged.pageItems.map((n) => {
                 const rec = records.find((r) => custKey(r.company) === n.custKey);
                 return (
                   <div className="crm-notif-item" key={n.id}>
-                    <div className="crm-notif-item-main" onClick={() => (n.type === 'mention' ? goTo(null) : n.type === 'proforma' && n.custKey ? goTo(n.custKey, 'proforma', String(n.text || '').includes('در مکاتبات پیش‌فاکتور') ? 'comments' : undefined) : rec && goTo(rec.id, n.type === 'comment' ? 'correspondence' : 'form'))}>
+                    <div className="crm-notif-item-main" onClick={() => (n.type === 'mention' ? goTo(n.custKey === '#documents' ? '#documents' : null) : n.type === 'proforma' && n.custKey ? goTo(n.custKey, 'proforma', String(n.text || '').includes('در مکاتبات پیش‌فاکتور') ? 'comments' : undefined) : rec && goTo(rec.id, n.type === 'comment' ? 'correspondence' : 'form'))}>
                       <div className="crm-notif-item-company">{n.type === 'mention' ? 'پیام‌رسان' : (n.company || '-')}</div>
                       <div className="crm-notif-item-text">{n.text}</div>
                       <div className="crm-notif-item-meta">{Utils.formatTs(n.createdAt, calendar)}</div>

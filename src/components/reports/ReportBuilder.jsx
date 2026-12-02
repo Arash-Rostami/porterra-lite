@@ -40,7 +40,7 @@ function cellValue(r, key) {
     return r[key] || '-';
 }
 
-export default function ReportBuilder({records, columns, filters: filterDefs, onFilters, exportName, exportDisabled = false}) {
+export default function ReportBuilder({records, columns, filters: filterDefs, onFilters, exportName, exportDisabled = false, csv = false}) {
     const allCols = columns || REPORT_COLUMNS;
     const calendar = useUiStore((u) => u.calendar);
     const currentUser = useStore((s) => s.currentUser);
@@ -80,22 +80,15 @@ export default function ReportBuilder({records, columns, filters: filterDefs, on
         setCols((s) => (s.includes(key) ? s.filter((k) => k !== key) : [...s, key]));
     }
 
-    async function exportExcel() {
+    async function exportExcel(format) {
         if (!result.length) {
             toast('چیزی برای خروجی وجود ندارد');
             return;
         }
-        const XLSX = await import('xlsx');
-        const rows = result.map((r) => {
-            const row = {};
-            for (const c of activeCols) row[c.label] = c.raw ? c.raw(r, calendar) : cellText(c, r);
-            return row;
-        });
-        const ws = XLSX.utils.json_to_sheet(rows);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'گزارش');
-        const today = new Date();
-        XLSX.writeFile(wb, exportName ? exportName + '.xlsx' : 'گزارش-سفارشی-' + today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0') + '.xlsx');
+        const rows = [activeCols.map((c) => c.label)].concat(result.map((r) => activeCols.map((c) => (c.raw ? c.raw(r, calendar) : cellText(c, r)))));
+        const {saveSheet} = await import('../../lib/excel.js');
+        const res = await saveSheet(rows, 'گزارش', exportName || 'گزارش-سفارشی', format);
+        if (res.ok) toast(`${res.count.toLocaleString('en-US')} ردیف در فایل ${format === 'csv' ? 'CSV' : 'اکسل'} ذخیره شد`);
     }
 
     return (
@@ -152,8 +145,9 @@ export default function ReportBuilder({records, columns, filters: filterDefs, on
                 </div>
                 <div className="crm-toolbar">
                     <div className="crm-table-actions">
-                        <button type="button" className="crm-export-btn" disabled={exportDisabled} onClick={exportExcel}><DownloadIcon/>خروجی اکسل
+                        <button type="button" className="crm-export-btn" disabled={exportDisabled} onClick={() => exportExcel('xlsx')}><DownloadIcon/>خروجی اکسل
                         </button>
+                        {csv && <button type="button" className="crm-export-btn" disabled={exportDisabled} onClick={() => exportExcel('csv')}><DownloadIcon/>خروجی CSV</button>}
                     </div>
                 </div>
                 <div className="crm-table-wrap">

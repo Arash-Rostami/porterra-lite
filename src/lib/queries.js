@@ -178,9 +178,10 @@ export async function listActivity(conn) {
     const rows = await exec(conn, `SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`type\`<>'message' AND \`ref\` IS NULL`);
     return (rows || []).map(rowToActivity);
 }
-export async function listMessages(since, conn) {
-    const rows = await exec(conn, `SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`type\`='message' AND \`ts\`>? ORDER BY \`ts\` DESC LIMIT 200`, [since]);
-    return (rows || []).map(rowToActivity).reverse();
+export const MESSAGE_CHANNELS = {crm: '#public', documents: '#documents'};
+export async function listMessages(since, channel = 'crm', conn) {
+    const rows = await exec(conn, `SELECT ${ACTIVITY_COLS.map((c) => `a.\`${c}\``).join(',')},a.\`ref\`,p.\`number\` AS \`ref_number\` FROM \`customer_activity\` a LEFT JOIN \`proformas\` p ON p.\`id\`=a.\`ref\` WHERE a.\`type\`='message' AND a.\`company_key\`=? AND a.\`ts\`>? ORDER BY a.\`ts\` DESC LIMIT 200`, [MESSAGE_CHANNELS[channel] || MESSAGE_CHANNELS.crm, since]);
+    return (rows || []).map((r) => ({...rowToActivity(r), ref: r.ref || null, refNumber: r.ref_number || null})).reverse();
 }
 export async function getActivityById(id, conn) {
     const rows = await exec(conn, `SELECT ${ACTIVITY_SELECT} FROM \`customer_activity\` WHERE \`id\`=? AND \`ref\` IS NULL LIMIT 1`, [id]);
@@ -276,8 +277,12 @@ export async function createNotification(notif, conn) {
 export async function markNotificationRead(id, forAgent, conn) {
     await exec(conn, 'UPDATE `notifications` SET `is_read`=1 WHERE `id`=? AND `for_agent`=?', [id, forAgent]);
 }
-export async function markAllNotificationsRead(forAgent, conn) {
-    await exec(conn, 'UPDATE `notifications` SET `is_read`=1 WHERE `for_agent`=? AND `is_read`=0', [forAgent]);
+const NOTIFICATION_SCOPE_SQL = {
+    documents: " AND (`type`='proforma' OR (`type`='mention' AND `cust_key`='#documents'))",
+    crm: " AND `type`<>'proforma' AND (`type`<>'mention' OR `cust_key` IS NULL OR `cust_key`<>'#documents')"
+};
+export async function markAllNotificationsRead(forAgent, scope, conn) {
+    await exec(conn, 'UPDATE `notifications` SET `is_read`=1 WHERE `for_agent`=? AND `is_read`=0' + (NOTIFICATION_SCOPE_SQL[scope] || ''), [forAgent]);
 }
 export async function findCompanyOwnerByCustKey(key, conn) {
     const rows = await companyRowsByKey('`coordinator`,`company`,`contact_date`', key, conn);
@@ -510,7 +515,7 @@ export async function applyOp(op, payload, conn) {
         case 'markNotificationRead':
             return markNotificationRead(payload.id, payload.forAgent ?? null, conn);
         case 'markAllNotificationsRead':
-            return markAllNotificationsRead(payload.forAgent ?? null, conn);
+            return markAllNotificationsRead(payload.forAgent ?? null, payload.scope, conn);
         case 'updateLeadWithNotification': {
             const run = async (c) => {
                 await updateLead(payload.id, payload.patch, c);

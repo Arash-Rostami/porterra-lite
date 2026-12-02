@@ -22,6 +22,8 @@ export const SUPPLIER_PORTS = {
   SATELLITE: 'shanghai', LOMON: 'shanghai',
 };
 
+export const STATE_BADGES = { waiting: '-none', transit: '-progress', arrived: '-success' };
+
 export const FILTERS = [
   { key: 'all', label: 'همه' },
   { key: 'waiting', label: 'در انتظار بارگیری' },
@@ -84,7 +86,7 @@ export function visibleItems(items, filter, q) {
     if (filter === 'late' ? !it.late : filter === 'unpaid' ? !it.overdue : filter === 'nobol' ? !it.noBol : filter !== 'all' && it.state !== filter) return false;
     if (!nq) return true;
     const r = it.row;
-    return Utils.normText(`${r.number} ${r.buyer} ${r.goods} ${r.supplier}`).includes(nq);
+    return Utils.normText(`${r.number} ${r.buyer} ${r.goods} ${r.supplier} ${r.bolNumber || ''}`).includes(nq);
   });
 }
 

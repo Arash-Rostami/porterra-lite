@@ -1,6 +1,10 @@
--- DESTROYS ALL DOCUMENTS DATA (proformas, payments, BOLs, attachments, presets, issuers, proforma comments/reminders/notifications, products imported under the Documents category) and the access/unit/hs/ref columns. A verified backup must exist. Run in ONE phpMyAdmin submission.
+-- DESTROYS ALL DOCUMENTS DATA (proformas, payments, BOLs, attachments, saved document copies and their view log, presets, issuers, proforma comments/reminders/notifications, products imported under the Documents category) and the access/unit/hs/ref columns. A verified backup must exist. Run in ONE phpMyAdmin submission.
 -- ORDER: redeploy the PREVIOUS build FIRST, then run this file (the new build selects users.access by name and fails on every request once it is gone).
 -- Users with access='documents' (and role not admin/developer) are DEACTIVATED (active=0) before the column is dropped, so they do not become full-scope CRM users; re-enable them by hand if wanted. 'both' users keep CRM access.
+
+-- Saved server copies (Stage 4): their files live on disk, NOT in the database — after this script delete every uploads/documents/gen-* file by hand (see SERVER_CONFIG.md)
+DROP TABLE IF EXISTS `generated_doc_views`;
+DROP TABLE IF EXISTS `generated_docs`;
 
 -- Documents tables, children first
 DROP TABLE IF EXISTS `presets`;
@@ -18,10 +22,20 @@ SET @s = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=
 PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
 
 SET @s = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='customer_activity' AND COLUMN_NAME='ref')>0,
-  'DELETE FROM `customer_activity` WHERE `ref` IS NOT NULL', 'SELECT 1');
+  'UPDATE `customer_activity` SET `ref` = NULL WHERE `ref` IS NOT NULL AND `type` = ''message''', 'SELECT 1');
+PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
+
+SET @s = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='customer_activity' AND COLUMN_NAME='ref')>0,
+  'DELETE FROM `customer_activity` WHERE `ref` IS NOT NULL AND `type` <> ''message''', 'SELECT 1');
 PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
 
 DELETE FROM `notifications` WHERE `type` = 'proforma';
+
+-- Documents chat cannot survive a rollback to a build that has no channel filter (it would appear in the CRM messenger)
+DELETE FROM `customer_activity` WHERE `company_key` = '#documents';
+-- Same for its mention notifications (they would appear in the CRM bell)
+DELETE FROM `notifications` WHERE `type` = 'mention' AND `cust_key` = '#documents';
+
 DELETE FROM `products` WHERE `category_id` = 'CAT-documents';
 DELETE FROM `categories` WHERE `id` = 'CAT-documents';
 

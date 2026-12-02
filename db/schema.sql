@@ -338,6 +338,38 @@ CREATE TABLE IF NOT EXISTS `presets` (
   UNIQUE KEY `uq_presets_kind_owner_name` (`kind`,`owner`,`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `generated_docs` (
+  `id`                varchar(40)  NOT NULL,
+  `proforma_id`       varchar(40)  NOT NULL,
+  `bol_id`            varchar(40)  NOT NULL DEFAULT '',
+  `doc`               enum('pi','ci','pl','bol') NOT NULL,
+  `version`           int(10) unsigned NOT NULL,
+  `number`            varchar(64)  NOT NULL,
+  `name`              varchar(255) NOT NULL,
+  `size`              int(11)      NOT NULL,
+  `sha256`            char(64)     NOT NULL,
+  `source_updated_at` bigint(20)   NOT NULL,
+  `created_by`        varchar(64)  DEFAULT NULL,
+  `created_by_name`   varchar(255) DEFAULT NULL,
+  `created_at`        bigint(20)   NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_gendocs_slot` (`proforma_id`,`doc`,`bol_id`,`version`),
+  KEY `idx_gendocs_proforma` (`proforma_id`,`created_at`),
+  CONSTRAINT `fk_gendocs_proforma` FOREIGN KEY (`proforma_id`) REFERENCES `proformas` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `generated_doc_views` (
+  `id`        bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `doc_id`    varchar(40)  NOT NULL,
+  `user_id`   varchar(64)  DEFAULT NULL,
+  `user_name` varchar(255) DEFAULT NULL,
+  `action`    enum('view','download') NOT NULL,
+  `ts`        bigint(20)   NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_gdviews_doc` (`doc_id`,`ts`),
+  CONSTRAINT `fk_gdviews_doc` FOREIGN KEY (`doc_id`) REFERENCES `generated_docs` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------------
 -- Foreign keys — category_id references
 --

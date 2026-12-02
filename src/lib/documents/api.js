@@ -70,4 +70,15 @@ export const uploadAttachment = (owner, ownerId, kind, file) => {
   return req('POST', '/api/documents/attachments', form);
 };
 export const deleteAttachmentAction = (id) => req('DELETE', `/api/documents/attachments/${enc(id)}`);
+export const saveCopyAction = (id, doc, bolId, blob, expectedUpdatedAt) => {
+  const form = new FormData();
+  form.append('doc', doc);
+  if (bolId) form.append('bolId', bolId);
+  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== null) form.append('expectedUpdatedAt', String(expectedUpdatedAt));
+  form.append('file', blob, 'document.pdf');
+  return req('POST', `${base(id)}/copies`, form).then((res) => res.copy);
+};
+export const listCopiesAction = (id) => req('GET', `${base(id)}/copies`);
+export const listCopyViewsAction = (id, copyId) => req('GET', `${base(id)}/copies/${enc(copyId)}/views`);
+export const copyUrl = (id, copyId, download = false) => `${base(id)}/copies/${enc(copyId)}${download ? '?download=1' : ''}`;
 export const attachmentUrl = (id) => `/api/documents/attachments/${enc(id)}`;

@@ -1,8 +1,13 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from '../ui/Toast.jsx';
+import Utils from '../../lib/utils.js';
 import { cleanErr } from '../../lib/documents/format.js';
-import { listConsigneesAction, loadDocSettings, searchProductsAction } from '../../lib/documents/api.js';
+import { listConsigneesAction, listProformasAction, loadDocSettings, searchProductsAction } from '../../lib/documents/api.js';
+
+export const findProformas = async (q) => (await listProformasAction({ q, size: 8 })).proformas;
+
+export const labelOf = (p) => [p.number, p.buyer].filter(Boolean).join(' — ');
 
 export const findConsignees = async (q) => (await listConsigneesAction({ q, size: 8 })).consignees;
 
@@ -28,6 +33,20 @@ export function useSearchHits(fetcher, text, enabled) {
     };
   }, [fetcher, q, enabled]);
   return enabled && q ? hits : [];
+}
+
+export function useProformaPicker() {
+  const [text, setText] = useState('');
+  const [picked, setPicked] = useState(null);
+  const hits = useSearchHits(findProformas, text, true);
+  const records = useMemo(() => hits.map((p) => ({ company: labelOf(p) })), [hits]);
+  const onChange = (v) => {
+    setText(v);
+    const hit = hits.find((p) => Utils.normSpace(labelOf(p)) === Utils.normSpace(v));
+    if (hit) setPicked({ label: v, id: hit.id });
+  };
+  const idFor = (label) => (picked && picked.label === label ? picked.id : '');
+  return { text, records, onChange, idFor, clear: () => setPicked(null) };
 }
 
 export function useDocSettings() {

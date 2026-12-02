@@ -1,6 +1,8 @@
 'use client';
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import KpiCards from '../dashboard/KpiCards.jsx';
 import Dropdown from '../ui/Dropdown.jsx';
 import DateField from '../ui/DateField.jsx';
@@ -9,8 +11,7 @@ import Pagination from '../ui/Pagination.jsx';
 import { toast } from '../ui/Toast.jsx';
 import { ArrowsUpDownIcon, DownloadIcon, SearchIcon, TrashIcon, XCircleIcon } from '../ui/Icon.jsx';
 import { useUiStore } from '../../lib/uiStore.js';
-import { exportCustomersToExcel } from '../../lib/excel.js';
-import { FA_MONTHS, JALALI_MONTHS, gregorianToJalali } from '../../lib/calendar.js';
+import { monthTotals } from '../../lib/documents/stats.js';
 import { FX_DEFAULT } from '../../lib/documents/rules.js';
 import { summaryAction } from '../../lib/documents/api.js';
 import { STATUS_BADGES, cleanErr, expertName, isoDisplay, money, statusBadge } from '../../lib/documents/format.js';
@@ -35,19 +36,8 @@ const OD_KINDS = { adv: 'پیش‌پرداخت', bal: 'مانده', both: 'پی�
 const monthsAction = (p) => summaryAction({ view: 'months', buyer: p.buyer });
 const usd = (v) => `${money(v)} USD`;
 
-function monthBuckets(days, calendar) {
-  const acc = {};
-  for (const d of days) {
-    const [gy, gm, gd] = d.k.split('-').map(Number);
-    const [y, m] = calendar === 'jalali' ? gregorianToJalali(gy, gm, gd) : [gy, gm];
-    const k = `${y}-${String(m).padStart(2, '0')}`;
-    acc[k] = (acc[k] || 0) + d.n;
-  }
-  const keys = Object.keys(acc).sort().reverse().slice(0, 6);
-  return { acc, keys, max: Math.max(...keys.map((k) => acc[k]), 1) };
-}
-
-function SortTh({ k, sort, onSort, children }) {
+function SortTh({ k, sort, onSort, compact, children }) {
+  if (compact) return <th>{children}</th>;
   return (
     <th onClick={() => onSort(k)}>
       {children}
@@ -64,7 +54,8 @@ function Detail({ customer, scope, qActive, initialRows, initialMonths, issuers,
   const overdueTab = tab === 'overdue';
   const rows = useRemoteList(initialRows, summaryAction, { view: 'rows', buyer: customer.buyer, ...scope, page, size: ROWS_PER_PAGE, overdue: overdueTab ? '1' : '', sort: overdueTab ? 'odDays' : '' });
   const months = useRemoteList(initialMonths, monthsAction, { buyer: customer.buyer });
-  const { acc, keys, max } = monthBuckets(months.data.days, calendar);
+  const buckets = monthTotals(months.data.days, calendar).slice(0, 6);
+  const max = Math.max(...buckets.map((b) => b.n), 1);
   const totalPages = Math.max(1, Math.ceil(rows.data.total / ROWS_PER_PAGE));
   if (page > totalPages) setPage(totalPages);
   const pick = (t) => {
@@ -98,20 +89,17 @@ function Detail({ customer, scope, qActive, initialRows, initialMonths, issuers,
             <span>کارشناس‌ها: {customer.experts.map((k) => expertName(experts, k)).join('، ') || '—'}</span>
           </div>
         </div>
-        {keys.length > 0 && (
+        {buckets.length > 0 && (
           <>
             <div className="crm-history-item-notes">پیش‌فاکتورهای ۶ ماه اخیر</div>
             <div className="crm-company-report-monthly">
-              {keys.map((k) => {
-                const [y, m] = k.split('-').map(Number);
-                return (
-                  <div className="crm-cr-month-row" key={k}>
-                    <span>{(calendar === 'jalali' ? JALALI_MONTHS : FA_MONTHS)[m - 1]} {y}</span>
-                    <div className="crm-cr-month-bar-wrap"><div className="crm-cr-month-bar" style={{ width: Math.max(Math.round((acc[k] / max) * 100), 6) + '%' }}></div></div>
-                    <b>{acc[k].toLocaleString('en-US')}</b>
-                  </div>
-                );
-              })}
+              {buckets.map((b) => (
+                <div className="crm-cr-month-row" key={b.key}>
+                  <span>{b.label}</span>
+                  <div className="crm-cr-month-bar-wrap"><div className="crm-cr-month-bar" style={{ width: Math.max(Math.round((b.n / max) * 100), 6) + '%' }}></div></div>
+                  <b>{b.n.toLocaleString('en-US')}</b>
+                </div>
+              ))}
             </div>
           </>
         )}
@@ -158,9 +146,10 @@ function Detail({ customer, scope, qActive, initialRows, initialMonths, issuers,
   );
 }
 
-export default function CustomersPanel({ initial, issuers, experts, initialState = '' }) {
+export default function CustomersPanel({ initial, issuers, experts, initialState = '', initialQ = '', compact = false }) {
+  const router = useRouter();
   const calendar = useUiStore((u) => u.calendar);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initialQ);
   const [state, setState] = useState(initialState ? [initialState] : []);
   const [currency, setCurrency] = useState([]);
   const settings = useDocSettings();
@@ -171,7 +160,7 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
   const [to, setTo] = useState('');
   const [sort, setSort] = useState({ key: 'usdRem', dir: 'desc' });
   const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState(20);
+  const [perPage, setPerPage] = useState(compact ? 5 : 20);
   const [detail, setDetail] = useState(null);
   const [opening, setOpening] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -196,6 +185,7 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
   };
   const toggleState = (v) => setFilter(setState)(state.includes(v) ? state.filter((s) => s !== v) : [...state, v]);
   const toggleSort = (key) => {
+    if (compact) return;
     setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'buyer' ? 'asc' : 'desc' }));
     setPage(1);
   };
@@ -211,7 +201,7 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
     setPage(1);
   };
 
-  async function handleExport() {
+  async function handleExport(format) {
     if (exporting) return;
     setExporting(true);
     try {
@@ -223,10 +213,11 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
         all = all.concat(res.customers);
         limit = Math.min(res.total, EXPORT_MAX);
       }
-      const res = await exportCustomersToExcel(all);
-      toast(res.ok ? `${res.count.toLocaleString('en-US')} مشتری در فایل اکسل ذخیره شد` : 'مشتری‌ای برای خروجی گرفتن نیست');
+      const { exportCustomersToExcel } = await import('../../lib/excel.js');
+      const res = await exportCustomersToExcel(all, format);
+      toast(res.ok ? `${res.count.toLocaleString('en-US')} مشتری در فایل ${format === 'csv' ? 'CSV' : 'اکسل'} ذخیره شد` : 'مشتری‌ای برای خروجی گرفتن نیست');
     } catch (err) {
-      toast(cleanErr(err, 'خروجی اکسل ناموفق بود'));
+      toast(cleanErr(err, 'خروجی ناموفق بود'));
     }
     setExporting(false);
   }
@@ -250,13 +241,13 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
 
   return (
     <div className="crm-tab-panel">
-      <KpiCards items={kpis} onSelectKpi={toggleState} />
+      <KpiCards items={kpis} onSelectKpi={compact ? (s) => router.push(`/documents/customers?state=${s}`) : toggleState} />
       <div className="crm-section">
         <div className="crm-section-title-row">
           <div className="crm-section-title">مشتریان</div>
           <span className="crm-result-count">{data.total.toLocaleString('en-US')} مشتری</span>
         </div>
-        <div className="crm-toolbar">
+        {!compact && <div className="crm-toolbar">
           <input className="crm-input crm-search-input -compact" maxLength={100} value={q} onChange={(e) => setFilter(setQ)(e.target.value)} placeholder="جست‌وجوی نام مشتری..." />
           <Dropdown multiple value={state} onChange={setFilter(setState)} options={STATE_OPTS} placeholder="همه حالت‌ها" />
           <Dropdown multiple value={currency} onChange={setFilter(setCurrency)} options={currencyOptsOf(settings)} placeholder="همه ارزها" />
@@ -270,20 +261,21 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
           </div>
           <button type="button" className="crm-suggest-clear-mini" title="پاک کردن" aria-label="پاک کردن" onClick={clearFilters}><TrashIcon /></button>
           <div className="crm-table-actions">
-            <button type="button" className="crm-export-btn" disabled={stale || exporting} onClick={handleExport}><DownloadIcon />خروجی اکسل</button>
+            <button type="button" className="crm-export-btn" disabled={stale || exporting} onClick={() => handleExport('xlsx')}><DownloadIcon />خروجی اکسل</button>
+            <button type="button" className="crm-export-btn" disabled={stale || exporting} onClick={() => handleExport('csv')}><DownloadIcon />خروجی CSV</button>
           </div>
-        </div>
+        </div>}
         <div className="crm-table-wrap">
           <table className="crm-table">
             <thead>
               <tr>
-                <SortTh k="buyer" sort={sort} onSort={toggleSort}>خریدار</SortTh>
+                <SortTh k="buyer" sort={sort} onSort={toggleSort} compact={compact}>خریدار</SortTh>
                 <th>پیش‌فاکتور</th>
-                <SortTh k="usdRem" sort={sort} onSort={toggleSort}>مانده</SortTh>
-                <SortTh k="usdApproved" sort={sort} onSort={toggleSort}>تأییدشده</SortTh>
-                <SortTh k="usdPaid" sort={sort} onSort={toggleSort}>دریافتی</SortTh>
-                <SortTh k="usdOverdue" sort={sort} onSort={toggleSort}>معوقه</SortTh>
-                <SortTh k="lastPay" sort={sort} onSort={toggleSort}>آخرین دریافتی</SortTh>
+                <SortTh k="usdRem" sort={sort} onSort={toggleSort} compact={compact}>مانده</SortTh>
+                <SortTh k="usdApproved" sort={sort} onSort={toggleSort} compact={compact}>تأییدشده</SortTh>
+                <SortTh k="usdPaid" sort={sort} onSort={toggleSort} compact={compact}>دریافتی</SortTh>
+                <SortTh k="usdOverdue" sort={sort} onSort={toggleSort} compact={compact}>معوقه</SortTh>
+                <SortTh k="lastPay" sort={sort} onSort={toggleSort} compact={compact}>آخرین دریافتی</SortTh>
                 <th></th>
               </tr>
             </thead>
@@ -291,7 +283,7 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
               {failed ? (
                 <tr><td colSpan={8}><div className="crm-empty">بارگذاری فهرست ناموفق بود <button type="button" className="crm-btn-ghost" onClick={retry}>تلاش دوباره</button></div></td></tr>
               ) : data.customers.length ? data.customers.map((c) => (
-                <tr key={c.buyer} className="crm-row-link" onClick={() => openCustomer(c)}>
+                <tr key={c.buyer} className="crm-row-link" onClick={() => (compact ? router.push(`/documents/customers?q=${encodeURIComponent(c.buyer)}`) : openCustomer(c))}>
                   <td><span className="crm-company-text">{c.buyer}</span></td>
                   <td className="crm-mono">{c.n.toLocaleString('en-US')}</td>
                   <td className="crm-mono" dir="ltr">{usd(c.usdRem)}</td>
@@ -305,7 +297,7 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
             </tbody>
           </table>
         </div>
-        <Pagination safePage={Math.min(page, totalPages)} totalPages={totalPages} onPage={setPage} perPage={perPage} onPerPage={(v) => { setPerPage(v); setPage(1); }} />
+        {compact ? <Link className="crm-btn-ghost" href="/documents/customers">مشاهده همه مشتریان</Link> : <Pagination safePage={Math.min(page, totalPages)} totalPages={totalPages} onPage={setPage} perPage={perPage} onPerPage={(v) => { setPerPage(v); setPage(1); }} />}
       </div>
       {detail && <Detail key={detail.buyer} customer={current} scope={scope} qActive={Boolean(q.trim())} initialRows={detail.rows} initialMonths={detail.months} issuers={issuers} experts={experts} onChanged={refresh} onClose={() => setDetail(null)} />}
     </div>

@@ -10,13 +10,14 @@ const EMPTY_GEO = { ports: [], routes: [] };
 function readColors(c) {
   const cs = getComputedStyle(c.closest('.crm-root') || document.documentElement);
   const v = (n) => cs.getPropertyValue(n).trim();
-  return { ink: v('--ink'), muted: v('--muted'), accent: v('--accent'), surface: v('--surface'), good: v('--good'), info: v('--info'), rust: v('--rust'), font: cs.fontFamily };
+  return { ink: v('--ink'), muted: v('--muted'), accent: v('--accent'), surface: v('--surface'), good: v('--good'), info: v('--info'), warn: v('--warn'), rust: v('--rust'), font: cs.fontFamily };
 }
 
-function routeColor(r, col) {
-  if (r.items.some((i) => i.late || i.overdue)) return col.rust;
-  if (r.items.some((i) => i.state === 'transit')) return col.info;
-  return r.items.every((i) => i.state === 'arrived') ? col.good : col.muted;
+function routeStyle(r, col) {
+  if (r.items.every((i) => i.noBol)) return { color: col.muted, dash: [2, 5] };
+  if (r.items.some((i) => i.state === 'transit')) return { color: col.info, dash: [], marker: true };
+  if (r.items.some((i) => i.state === 'waiting')) return { color: col.warn, dash: [8, 6] };
+  return { color: col.good, dash: [] };
 }
 
 function paint(c, st) {
@@ -28,17 +29,20 @@ function paint(c, st) {
   const { k } = view;
   const mc = merc(view.lat);
   if (st.land) {
-    const size = Math.max(1, Math.min(2.4, k / 10));
+    const r = Math.max(1.5, 0.6 * k);
     ctx.fillStyle = col.muted;
-    ctx.globalAlpha = 0.45;
+    ctx.globalAlpha = 0.22;
     const { x: lx, y: ly } = st.land;
+    ctx.beginPath();
     for (let i = 0; i < lx.length; i++) {
       const x = w / 2 + (lx[i] - view.lon) * k;
-      if (x < -4 || x > w + 4) continue;
+      if (x < -r || x > w + r) continue;
       const y = h / 2 - (ly[i] - mc) * k;
-      if (y < -4 || y > h + 4) continue;
-      ctx.fillRect(x - size / 2, y - size / 2, size, size);
+      if (y < -r || y > h + r) continue;
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
     }
+    ctx.fill();
     ctx.globalAlpha = 1;
   }
   const sel = data.selected;
@@ -57,17 +61,41 @@ function paint(c, st) {
     const c1 = arc(a, b);
     geo.routes.push({ key: r.key, a, c: c1, b });
     ctx.globalAlpha = onRoute(r) ? 1 : 0.25;
-    ctx.strokeStyle = routeColor(r, col);
-    ctx.lineWidth = 1.5 + Math.min(r.items.length, 6) * 0.4 + (sel?.key === r.key ? 1.5 : 0);
+    const { color, dash, marker } = routeStyle(r, col);
+    const width = 1.5 + Math.min(r.items.length, 6) * 0.4 + (sel?.key === r.key ? 1.5 : 0);
     ctx.beginPath();
     ctx.moveTo(a[0], a[1]);
     ctx.quadraticCurveTo(c1[0], c1[1], b[0], b[1]);
+    if (r.items.some((i) => i.late || i.overdue)) {
+      const base = ctx.globalAlpha;
+      ctx.globalAlpha = base * 0.35;
+      ctx.strokeStyle = col.rust;
+      ctx.lineWidth = width + 4;
+      ctx.stroke();
+      ctx.globalAlpha = base;
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = dash.length ? 'butt' : 'round';
+    ctx.setLineDash(dash);
     ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineCap = 'round';
+    if (marker) {
+      const t = quad(a, c1, b, 0.65);
+      ctx.beginPath();
+      ctx.arc(t[0], t[1], 5, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = col.surface;
+      ctx.stroke();
+    }
     const m = quad(a, c1, b, 0.5);
     const p0 = quad(a, c1, b, 0.47);
     const p1 = quad(a, c1, b, 0.53);
     const ang = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
-    ctx.fillStyle = ctx.strokeStyle;
+    ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(m[0] + Math.cos(ang) * 6, m[1] + Math.sin(ang) * 6);
     ctx.lineTo(m[0] + Math.cos(ang + 2.5) * 6, m[1] + Math.sin(ang + 2.5) * 6);
@@ -78,10 +106,14 @@ function paint(c, st) {
   ctx.font = `600 11px ${col.font}`;
   ctx.textAlign = 'center';
   ctx.lineJoin = 'round';
-  for (const { id, p } of geo.ports) {
-    const on = onPort(id);
-    const chosen = sel?.type === 'port' && sel.key === id;
-    ctx.globalAlpha = on ? 1 : 0.35;
+  const weight = (id) => data.ports[id].out.length + data.ports[id].inn.length;
+  const isChosen = (id) => sel?.type === 'port' && sel.key === id;
+  const placed = [];
+  const free = (b) => placed.every((q) => b[0] + b[2] + 4 <= q[0] || q[0] + q[2] + 4 <= b[0] || b[1] + b[3] + 4 <= q[1] || q[1] + q[3] + 4 <= b[1]);
+  const order = [...geo.ports].sort((x, y) => isChosen(y.id) - isChosen(x.id) || onPort(y.id) - onPort(x.id) || weight(y.id) - weight(x.id));
+  for (const { id, p } of order) {
+    const chosen = isChosen(id);
+    ctx.globalAlpha = onPort(id) ? 1 : 0.35;
     ctx.beginPath();
     ctx.arc(p[0], p[1], chosen ? 7 : 5, 0, Math.PI * 2);
     ctx.fillStyle = chosen ? col.accent : col.surface;
@@ -89,11 +121,16 @@ function paint(c, st) {
     ctx.lineWidth = 2;
     ctx.strokeStyle = chosen ? col.surface : col.ink;
     ctx.stroke();
+    const tw = ctx.measureText(PORTS[id].fa).width;
+    const spots = [p[1] - 11, p[1] + 19];
+    const y = spots.find((s) => free([p[0] - tw / 2, s - 11, tw, 13]));
+    if (y === undefined) continue;
+    placed.push([p[0] - tw / 2, y - 11, tw, 13]);
     ctx.lineWidth = 3;
     ctx.strokeStyle = col.surface;
-    ctx.strokeText(PORTS[id].fa, p[0], p[1] - 11);
+    ctx.strokeText(PORTS[id].fa, p[0], y);
     ctx.fillStyle = col.ink;
-    ctx.fillText(PORTS[id].fa, p[0], p[1] - 11);
+    ctx.fillText(PORTS[id].fa, p[0], y);
   }
   ctx.globalAlpha = 1;
   st.geo = geo;
@@ -130,6 +167,7 @@ export default function MapCanvas({ routes, ports, selected, onSelect, cmd }) {
   const cv = useRef(null);
   const S = useRef({ view: null, w: 0, h: 0, dpr: 1, land: null, geo: EMPTY_GEO, raf: 0, needFit: true, ids: [], ptrs: new Map(), moved: false, pinch: 0, hoverKey: '' });
   const [hover, setHover] = useState(null);
+  const [tip, setTip] = useState(false);
   const fitKey = Object.keys(ports).sort().join();
 
   useEffect(() => {
@@ -167,14 +205,22 @@ export default function MapCanvas({ routes, ports, selected, onSelect, cmd }) {
       else schedule(c, st);
     });
     ro.observe(w);
+    let timer = 0;
     const wheel = (e) => {
+      if (!e.ctrlKey && !e.metaKey) {
+        setTip(true);
+        clearTimeout(timer);
+        timer = setTimeout(() => setTip(false), 1200);
+        return;
+      }
       e.preventDefault();
       const [x, y] = local(e);
-      zoomAt(c, st, x, y, e.deltaY < 0 ? 1.2 : 1 / 1.2);
+      zoomAt(c, st, x, y, Math.max(1 / 1.2, Math.min(1.2, Math.exp(-e.deltaY * (e.deltaMode === 0 ? 0.01 : 0.33)))));
     };
     c.addEventListener('wheel', wheel, { passive: false });
     return () => {
       live = false;
+      clearTimeout(timer);
       ro.disconnect();
       c.removeEventListener('wheel', wheel);
       cancelAnimationFrame(st.raf);
@@ -273,6 +319,7 @@ export default function MapCanvas({ routes, ports, selected, onSelect, cmd }) {
   return (
     <div className="crm-map-wrap" ref={wrap}>
       <canvas ref={cv} className="crm-map-canvas" role="img" aria-label="نقشه مسیرهای حمل" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onPointerLeave={leave} />
+      {tip && <div className="crm-map-pop" style={{ left: '50%', top: '50%' }}>برای بزرگ‌نمایی Ctrl را نگه دارید</div>}
       {hover && <div className="crm-map-pop" style={{ left: hover.x, top: hover.y }}>{hover.text}</div>}
     </div>
   );

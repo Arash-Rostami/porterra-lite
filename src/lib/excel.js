@@ -98,16 +98,24 @@ export async function exportProformasToExcel(records, experts, name = 'پیش‌
   return { ok: true, count: records.length };
 }
 
-async function saveSheet(rows, sheet, name) {
+const FORMULA_START = /^[\s\u0000-\u001f]*[=+\-@]/;
+
+export const csvSafe = (rows) => rows.map((r) => r.map((v) => (typeof v === 'string' && FORMULA_START.test(v) ? "'" + v : v)));
+
+export async function saveSheet(rows, sheet, name, format = 'xlsx') {
   if (rows.length < 2) return { ok: false, reason: 'empty' };
+  const csv = format === 'csv';
+  const data = csv ? csvSafe(rows) : rows;
   const XLSX = await import('xlsx');
-  const ws = XLSX.utils.aoa_to_sheet(rows);
+  const ws = XLSX.utils.aoa_to_sheet(data);
   ws['!cols'] = rows[0].map((_, i) => ({ wch: Math.min(40, Math.max(10, ...rows.map((r) => String(r[i] ?? '').length))) }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sheet);
   wb.Workbook = { Views: [{ RTL: true }] };
   const today = new Date();
-  XLSX.writeFile(wb, name + '-' + today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0') + '.xlsx');
+  const file = name + '-' + today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0') + (csv ? '.csv' : '.xlsx');
+  if (csv) XLSX.writeFile(wb, file, { bookType: 'csv' });
+  else XLSX.writeFile(wb, file);
   return { ok: true, count: rows.length - 1 };
 }
 
@@ -117,11 +125,39 @@ export const exportConsigneesToExcel = (rows) => saveSheet(
   'گیرندگان',
 );
 
-export const exportCustomersToExcel = (rows) => saveSheet(
+export const exportCustomersToExcel = (rows, format) => saveSheet(
   [['خریدار', 'تعداد پیش‌فاکتور', 'تأییدشده USD', 'دریافتی USD', 'مانده USD', 'معوقه USD', 'بیشترین تأخیر (روز)', 'آخرین دریافتی']].concat(rows.map((c) => [c.buyer, c.n, c.usdApproved, c.usdPaid, c.usdRem, c.usdOverdue, c.maxDays, c.lastPay || ''])),
   'مشتریان',
   'مشتریان',
+  format,
 );
+
+export const exportFactRowsToExcel = (rows, experts, format) => saveSheet(
+  [['شماره پیش‌فاکتور', 'تاریخ', 'خریدار', 'کارشناس', 'تأمین‌کننده', 'کالا', 'مقدار', 'ارز', 'مبلغ کل', 'پرداخت‌شده', 'مانده', 'مبلغ معوق', 'روز تأخیر', 'وضعیت', 'لغو شده', 'قرارداد', 'اینکوترمز', 'مقصد', 'صادرکننده', 'تعداد بارنامه']].concat(rows.map((r) => [r.number, r.date, r.buyer, expertName(experts, r.expert), r.supplier || '', r.goods || '', r.quantity ?? '', r.currency, Number(r.total), Number(r.paid), Number(r.rem), Number(r.odAmount) || 0, Number(r.odDays) || 0, statusBadge(r).text, yesNo(r.cancelled), r.contract || '', r.incoterm || '', r.destination || '', r.issuerName || '', Number(r.bols) || 0])),
+  'جست‌وجوی اسناد',
+  'جست‌وجوی-اسناد',
+  format,
+);
+
+export const exportEventsToExcel = async (rows, format) => {
+  const { EVENT_TITLES } = await import('./documents/stats.js');
+  return saveSheet(
+  [['نوع', 'تاریخ', 'شماره پیش‌فاکتور', 'خریدار', 'شرح', 'مبلغ', 'ارز']].concat(rows.map((e) => [EVENT_TITLES[e.kind] || e.kind, e.date, e.number, e.buyer || '', e.label || '', e.amount ?? '', e.currency || ''])),
+  'رویدادها',
+  'گزارش-رویدادها',
+  format,
+  );
+};
+
+export const exportShipmentsToExcel = async (items, format) => {
+  const { PORTS } = await import('./documents/ports.js');
+  return saveSheet(
+  [['شماره پیش‌فاکتور', 'خریدار', 'تأمین‌کننده', 'مبدأ', 'مقصد', 'وضعیت', 'دیرکرد ورود', 'معوق مالی', 'شماره بارنامه', 'تاریخ حرکت', 'موعد رسیدن']].concat(items.map((it) => [it.row.number, it.row.buyer, it.row.supplier || '', PORTS[it.from].fa, PORTS[it.to].fa, it.label, yesNo(it.late), yesNo(it.overdue), it.row.bolNumber || '', it.ship, it.eta])),
+  'محموله‌ها',
+  'محموله‌های-در-راه',
+  format,
+  );
+};
 
 export const exportTariffToExcel = (rows) => saveSheet(
   [['کد تعرفه', 'شرح کالا', 'English', 'حقوق ورودی ٪', 'گروه کالایی', 'اولویت ارزی', 'تعداد ضوابط']].concat(rows.map((t) => [t.code, t.description || '', t.english || '', t.duty ?? '', t.group || '', t.priority ?? '', Array.isArray(t.regulations) ? t.regulations.length : (t.regulations ?? 0)])),

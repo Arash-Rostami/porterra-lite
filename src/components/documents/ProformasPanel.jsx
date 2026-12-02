@@ -21,19 +21,24 @@ const BASE_TRANSPORTS = Object.values(INCOTERMS).flatMap((i) => i.transportOptio
 const DESC_FIRST = ['date', 'total', 'created'];
 const EXPORT_MAX = 500;
 
-export default function ProformasPanel({ initial, issuers, experts }) {
+export default function ProformasPanel({ initial, issuers, experts, scope = {}, initialFilters, title, onChanged, version = 0 }) {
   const calendar = useUiStore((u) => u.calendar);
   const settings = useDocSettings();
   const [q, setQ] = useState('');
-  const [f, setF] = useState(EMPTY);
+  const [f, setF] = useState({ ...EMPTY, ...initialFilters });
   const [sort, setSort] = useState({ key: 'date', dir: 'desc' });
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
   const [modal, setModal] = useState(null);
   const [exporting, setExporting] = useState(false);
-  const query = { q, status: f.status.join(','), expert: f.expert.join(','), issuer: f.issuer, currency: f.currency.join(','), incoterm: f.incoterm.join(','), transport: f.transport.join(','), destination: f.destination.trim(), from: f.from, to: f.to, mine: f.mine ? '1' : '', sort: sort.key, dir: sort.dir };
+  const query = { q, status: f.status.join(','), expert: f.expert.join(','), issuer: f.issuer, currency: f.currency.join(','), incoterm: f.incoterm.join(','), transport: f.transport.join(','), destination: f.destination.trim(), from: f.from, to: f.to, mine: f.mine ? '1' : '', sort: sort.key, dir: sort.dir, ...scope };
   const { data, refresh, failed, stale, retry } = useRemoteList(initial, listProformasAction, { ...query, page, size: perPage });
-  const filterActive = !!q || Object.values(f).some((v) => (Array.isArray(v) ? v.length : v));
+  const [seenVersion, setSeenVersion] = useState(version);
+  if (seenVersion !== version) {
+    setSeenVersion(version);
+    refresh();
+  }
+  const filterActive =!!q || Object.values(f).some((v) => (Array.isArray(v) ? v.length : v));
   const totalPages = Math.max(1, Math.ceil(data.total / perPage));
   if (page > totalPages) setPage(totalPages);
   const issuerOpts = issuers.map((i) => ({ value: i.id, label: i.name }));
@@ -79,19 +84,19 @@ export default function ProformasPanel({ initial, issuers, experts }) {
     <div className="crm-tab-panel">
       <div className="crm-section">
         <div className="crm-section-title-row">
-          <div className="crm-section-title">پیش‌فاکتورها</div>
+          <div className="crm-section-title">{title || 'پیش‌فاکتورها'}</div>
           <span className="crm-result-count">{data.total.toLocaleString('en-US')} پیش‌فاکتور</span>
         </div>
         <div className="crm-toolbar">
           <input className="crm-input crm-search-input -compact" maxLength={100} value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="جست‌وجوی خریدار، گیرنده یا شماره..." />
           <Dropdown multiple value={f.status} onChange={setFilter('status')} options={STATUS_OPTS} placeholder="همه وضعیت‌ها" />
           <Dropdown value={f.issuer} onChange={setFilter('issuer')} options={issuerOpts} placeholder="همه صادرکنندگان" />
-          <Dropdown multiple value={f.expert} onChange={setFilter('expert')} options={expertOpts} placeholder="همه کارشناسان" />
+          {!scope.expert && <Dropdown multiple value={f.expert} onChange={setFilter('expert')} options={expertOpts} placeholder="همه کارشناسان" />}
           <Dropdown multiple value={f.currency} onChange={setFilter('currency')} options={currencyOpts} placeholder="همه ارزها" />
           <Dropdown multiple value={f.incoterm} onChange={setFilter('incoterm')} options={INCOTERM_OPTS} placeholder="همه اینکوترم‌ها" />
           <Dropdown multiple value={f.transport} onChange={setFilter('transport')} options={transportOpts} placeholder="همه روش‌های حمل" />
           <input className="crm-input crm-search-input -compact" maxLength={100} value={f.destination} onChange={(e) => setFilter('destination')(e.target.value)} placeholder="مقصد" />
-          <button type="button" className={`crm-badge -clickable${f.mine ? ' -active' : ''}`} onClick={() => setFilter('mine')(!f.mine)}>پرونده‌های من</button>
+          {!scope.expert && <button type="button" className={`crm-badge -clickable${f.mine ? ' -active' : ''}`} onClick={() => setFilter('mine')(!f.mine)}>پرونده‌های من</button>}
           <div className="crm-date-range">
             <DateField className="crm-input crm-mono" value={f.from} onChange={setFilter('from')} />
             <span>تا</span>
@@ -145,7 +150,7 @@ export default function ProformasPanel({ initial, issuers, experts }) {
         </div>
         <Pagination safePage={Math.min(page, totalPages)} totalPages={totalPages} onPage={setPage} perPage={perPage} onPerPage={(v) => { setPerPage(v); setPage(1); }} />
       </div>
-      {modal && <ProformaFormModal proformaId={modal.id} issuers={issuers} experts={experts} onChanged={refresh} onClose={() => setModal(null)} />}
+      {modal && <ProformaFormModal proformaId={modal.id} issuers={issuers} experts={experts} onChanged={onChanged ? () => { refresh(); onChanged(); } : refresh} onClose={() => setModal(null)} />}
     </div>
   );
 }

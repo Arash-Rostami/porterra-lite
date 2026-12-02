@@ -10,7 +10,7 @@ import { CheckIcon, DownloadIcon, PlusIcon, TrashIcon, XCircleIcon, XIcon } from
 import { markReminderDone, useStore } from '../../lib/store.js';
 import CompanyActivityTabs from '../customer/CompanyActivityTabs.jsx';
 import Utils from '../../lib/utils.js';
-import { INCOTERMS, FX_DEFAULT, DEFAULT_NOTES, DEFAULT_TERMS_PAYMENT, PRINT_FORM_KEYS, calcTotals, canDecide, defaultExpert, incotermConfig, todayIso } from '../../lib/documents/rules.js';
+import { INCOTERMS, FX_DEFAULT, DEFAULT_NOTES, DEFAULT_TERMS_PAYMENT, PRINT_FORM_KEYS, calcTotals, canAmend, canDecide, defaultExpert, expertOf, incotermConfig, syncPaymentLine, todayIso } from '../../lib/documents/rules.js';
 import {
   getProformaAction,
   createProformaAction,
@@ -23,7 +23,7 @@ import {
   listCommentsAction,
   addCommentAction,
 } from '../../lib/documents/api.js';
-import { cleanErr, expertName, incotermOptions, money, newId, statusBadge, transportOptionsOf, STAGE_BADGES } from '../../lib/documents/format.js';
+import { changeText, cleanErr, expertName, incotermOptions, money, newId, statusBadge, transportOptionsOf, STAGE_BADGES } from '../../lib/documents/format.js';
 import AttachmentField from './AttachmentField.jsx';
 import ProformaPayments from './ProformaPayments.jsx';
 import ProformaBols from './ProformaBols.jsx';
@@ -48,19 +48,20 @@ const TERM_KEYS = [
 
 const blankItem = () => ({ key: newId('IT'), name: '', unit: 'MT', manufacturer: '', grade: '', origin: 'CHINA', hs: '', quantity: '', price: '', netWeight: '', grossWeight: '' });
 
-function initForm(rec, user) {
+function initForm(rec, user, experts, issuers) {
   const form = (rec && rec.form) || {};
   if (!rec) {
+    const sunpro = issuers.filter((i) => /^sunpro/i.test(i.name));
     return {
-      number: '', date: todayIso(), issuerId: '', buyer: '', incoterm: 'CFR', currency: 'USD', transport: '', destination: '', supplier: '',
-      advancePct: '', balanceDue: '', arrival: '', freight: '', expert: defaultExpert(user) || '', notes: DEFAULT_NOTES, termsPayment: DEFAULT_TERMS_PAYMENT, lumpSum: false,
-      ...Object.fromEntries(TERM_KEYS.map((k) => [k, TERM_DEFAULTS[k] || ''])), validity: todayIso(), dateIssue: todayIso(), bankInclude: true,
+      number: '', date: todayIso(), issuerId: sunpro.length === 1 ? sunpro[0].id : '', buyer: '', incoterm: 'CFR', currency: 'USD', transport: '', destination: '', supplier: '',
+      advancePct: '', balanceDue: '', arrival: '', freight: '', expert: defaultExpert(user) || '', notes: syncPaymentLine(DEFAULT_NOTES, DEFAULT_TERMS_PAYMENT), termsPayment: DEFAULT_TERMS_PAYMENT, lumpSum: false,
+      ...Object.fromEntries(TERM_KEYS.map((k) => [k, TERM_DEFAULTS[k] || ''])), validity: todayIso(), dateIssue: todayIso(), bankInclude: false,
     };
   }
   return {
     number: rec.number, date: rec.date, issuerId: rec.issuerId, buyer: rec.buyer, incoterm: str(rec.incoterm), currency: rec.currency,
     transport: str(rec.transport), destination: str(rec.destination), supplier: str(rec.supplier), advancePct: str(rec.advancePct),
-    balanceDue: str(rec.balanceDue), arrival: str(rec.arrival), freight: rec.freight ? str(rec.freight) : '', expert: str(rec.expert),
+    balanceDue: str(rec.balanceDue), arrival: str(rec.arrival), freight: rec.freight ? str(rec.freight) : '', expert: str(rec.expert) || (experts.some((e) => e.key === rec.issuedBy) ? rec.issuedBy : ''),
     notes: str(form.notes), termsPayment: str(form.termsPayment), lumpSum: Boolean(form.lumpSum),
     ...Object.fromEntries(TERM_KEYS.map((k) => [k, str(form[k])])), bankInclude: form.bankInclude !== false,
   };
@@ -165,7 +166,9 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
   const user = useStore((s) => s.currentUser);
   const reminders = useStore((s) => s.reminders);
   const [currencies, setCurrencies] = useState(CURRENCIES);
+  const [extraModes, setExtraModes] = useState([]);
   const [feed, setFeed] = useState(null);
+  const [changes, setChanges] = useState(null);
   const [feedLoaded, setFeedLoaded] = useState(false);
   const [feedFailed, setFeedFailed] = useState(false);
   const [feedTry, setFeedTry] = useState(0);
@@ -182,7 +185,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
     }
     close();
   };
-  const [f, setF] = useState(() => initForm(rec, user));
+  const [f, setF] = useState(() => initForm(rec, user, experts, issuers));
   const [consignee, setConsignee] = useState(() => initConsignee(rec));
   const [items, setItems] = useState(() => initItems(rec));
   const [tab, setTab] = useState(rec && initialTab ? initialTab : 'main');
@@ -194,9 +197,10 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
   const [newProformaId] = useState(() => newId('PRF'));
   const consigneeHits = useSearchHits(findConsignees, consignee.name, typingConsignee);
 
-  const ro = !!rec && (rec.status === 'approved' || !!rec.cancelled);
+  const amend = !!rec && rec.status === 'approved' && !rec.cancelled && canAmend(user);
+  const ro = !!rec && ((rec.status === 'approved' && !amend) || !!rec.cancelled);
   const roT = !!rec && !!rec.cancelled;
-  const schedEdit = ro && !roT && (canDecide(user) || (!!user && Utils.recipientKey(user) === rec.expert));
+  const schedEdit = ro && !roT && (canDecide(user) || (!!user && Utils.recipientKey(user) === expertOf(rec)));
   const roBank = roT || (ro && !canDecide(user));
   const cfg = incotermConfig(f.incoterm, f.lumpSum);
   const baseCfg = INCOTERMS[f.incoterm] || INCOTERMS.CFR;
@@ -218,18 +222,23 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
 
   useEffect(() => {
     let live = true;
-    loadDocSettings().then((s) => { if (live) setCurrencies(Object.keys(s.fx)); }).catch(() => {});
+    loadDocSettings().then((s) => {
+      if (!live) return;
+      setCurrencies(Object.keys(s.fx));
+      setExtraModes(s.transportModes || []);
+    }).catch(() => {});
     return () => { live = false; };
   }, []);
 
   useEffect(() => {
-    if (tab !== 'comments' || !rec || feedLoaded) return;
+    if ((tab !== 'comments' && tab !== 'history') || !rec || feedLoaded) return;
     let live = true;
     setFeedFailed(false);
     listCommentsAction(rec.id)
       .then((res) => {
         if (!live) return;
         setFeed((list) => mergeFeed(list, res.comments));
+        setChanges(res.changes);
         setFeedLoaded(true);
       })
       .catch((err) => {
@@ -258,11 +267,11 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       commenting.current = false;
     }
   }
-  const transportOpts = transportOptionsOf(f.transport && !baseCfg.transportOptions.includes(f.transport) ? [...baseCfg.transportOptions, f.transport] : baseCfg.transportOptions);
+  const transportOpts = transportOptionsOf([...new Set([...baseCfg.transportOptions, ...extraModes, ...(f.transport ? [f.transport] : [])])]);
 
   function changeIncoterm(v) {
     const next = INCOTERMS[v] || INCOTERMS.CFR;
-    setF((s) => ({ ...s, incoterm: v, lumpSum: next.showFreight ? s.lumpSum : false, transport: next.transportOptions.includes(s.transport) ? s.transport : '' }));
+    setF((s) => ({ ...s, incoterm: v, lumpSum: next.showFreight ? s.lumpSum : false, transport: next.transportOptions.includes(s.transport) || extraModes.includes(s.transport) ? s.transport : '' }));
   }
 
   function changeDestination(v) {
@@ -289,7 +298,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
     if (!f.currency) { toast('ارز را انتخاب کنید'); return null; }
     if (!consignee.name.trim()) { toast('نام گیرنده الزامی است'); return null; }
     if (orphan) { toast('نام کالا در همه ردیف‌ها الزامی است'); setTab('items'); return null; }
-    if (!rows.length) { toast('حداقل یک کالا وارد کنید'); setTab('items'); return null; }
+    if (!rows.length && !(amend && rec.items.length === 0)) { toast('حداقل یک کالا وارد کنید'); setTab('items'); return null; }
     if (rows.length > 200) { toast('تعداد کالاها نباید بیشتر از ۲۰۰ باشد'); setTab('items'); return null; }
     const adv = f.advancePct === '' ? null : Number(f.advancePct);
     if (adv !== null && (!Number.isInteger(adv) || adv < 0 || adv > 100)) { toast('درصد پیش‌پرداخت باید عددی صحیح بین ۰ تا ۱۰۰ باشد'); return null; }
@@ -320,7 +329,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
     try {
       const res = await getProformaAction(rec.id);
       onRec(res.proforma);
-      setF(initForm(res.proforma, user));
+      setF(initForm(res.proforma, user, experts, issuers));
       setConsignee(initConsignee(res.proforma));
       setItems(initItems(res.proforma));
     } catch {}
@@ -328,8 +337,13 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
 
   async function submit() {
     if (busy) return;
+    if (lock.current || pay) {
+      toast('عملیات یا ثبت پرداخت نیمه‌کاره‌ای در جریان است؛ ابتدا آن را تکمیل یا لغو کنید');
+      return;
+    }
     const body = validate();
     if (!body) return;
+    if (amend && !(await confirm({ title: 'ویرایش پیش‌فاکتور تأییدشده', message: 'این پیش‌فاکتور تأیید شده است؛ تغییرات در تاریخچه ثبت می‌شود. ذخیره شود؟', confirmText: 'ذخیره', tone: 'primary' }))) return;
     setBusy(true);
     try {
       if (rec) await updateProformaAction(rec.id, { ...body, expectedUpdatedAt: rec.updatedAt });
@@ -345,7 +359,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
   }
 
   async function approve() {
-    const ok = await confirm({ title: 'تأیید پیش‌فاکتور', message: 'تغییرات ذخیره‌نشده این فرم اعمال نمی‌شود و پس از تأیید، پیش‌فاکتور قابل ویرایش نیست. تأیید شود؟', confirmText: 'تأیید', tone: 'primary' });
+    const ok = await confirm({ title: 'تأیید پیش‌فاکتور', message: 'تغییرات ذخیره‌نشده این فرم اعمال نمی‌شود و پس از تأیید، ویرایش پیش‌فاکتور فقط توسط مدیر ممکن است و در تاریخچه ثبت می‌شود. تأیید شود؟', confirmText: 'تأیید', tone: 'primary' });
     if (ok) decide('approve');
   }
 
@@ -356,7 +370,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       const res = await decideProformaAction(rec.id, action, text, rec.updatedAt);
       onRec(res.proforma);
       if (action === 'approve') {
-        setF(initForm(res.proforma, user));
+        setF(initForm(res.proforma, user, experts, issuers));
         setConsignee(initConsignee(res.proforma));
         setItems(initItems(res.proforma));
       }
@@ -417,10 +431,10 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
     setFieldKey((k) => k + 1);
   }
 
-  const termInput = (k, label, span) => (
+  const termInput = (k, label, span, fromDest) => (
     <div className={`crm-field${span ? ` -span${span}` : ''}`}>
       <label>{label}</label>
-      <input className="crm-input" dir="ltr" value={f[k]} onChange={setInput(k)} maxLength={255} disabled={k === 'signatory' ? roBank : roT} />
+      <input className="crm-input" dir="ltr" value={f[k]} onChange={setInput(k)} onFocus={fromDest ? (e) => { if (f[k] && f[k] === f.destination) e.target.select(); } : undefined} maxLength={255} disabled={k === 'signatory' ? roBank : roT} />
     </div>
   );
 
@@ -433,6 +447,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       onRec(next);
       setF((x) => ({ ...x, expert: str(next.expert), arrival: str(next.arrival), balanceDue: str(next.balanceDue) }));
       onChanged();
+      setFeedLoaded(false);
       toast('کارشناس و سررسیدها ذخیره شد');
     } catch (err) {
       toast(cleanErr(err, 'ذخیره ناموفق بود'));
@@ -448,6 +463,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       await updateProformaAction(rec.id, { form: Object.fromEntries(PRINT_FORM_KEYS.map((k) => [k, typeof f[k] === 'string' ? f[k].trim() : f[k]])) });
       onRec((await getProformaAction(rec.id)).proforma);
       onChanged();
+      setFeedLoaded(false);
       toast('شرایط و حمل ذخیره شد');
     } catch (err) {
       toast(cleanErr(err, 'ذخیره ناموفق بود'));
@@ -457,9 +473,9 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
 
   const status = rec ? statusBadge(rec) : null;
   const stage = rec ? STAGE_BADGES[rec.stage] : null;
-  const canApprove = !!rec && !ro && canDecide(user);
+  const canApprove = !!rec && rec.status !== 'approved' && !rec.cancelled && canDecide(user);
   const canDelete = !!rec && (rec.status !== 'approved' || canDecide(user));
-  const tabs = [['main', 'مشخصات'], ['items', 'اقلام'], ['terms', 'شرایط و حمل'], ...(rec ? [['payments', `پرداخت‌ها (${rec.payments.length.toLocaleString('en-US')})`], ['bols', `بارنامه‌ها (${rec.bols.length.toLocaleString('en-US')})`], ['comments', 'مکاتبات'], ['reminders', 'یادآوری‌ها']] : [])];
+  const tabs = [['main', 'مشخصات'], ['items', 'اقلام'], ['terms', 'شرایط و حمل'], ...(rec ? [['payments', `پرداخت‌ها (${rec.payments.length.toLocaleString('en-US')})`], ['bols', `بارنامه‌ها (${rec.bols.length.toLocaleString('en-US')})`], ['comments', 'مکاتبات'], ['reminders', 'یادآوری‌ها'], ...(rec.status === 'approved' ? [['history', 'تاریخچه تغییرات']] : [])] : [])];
 
   return (
     <>
@@ -478,7 +494,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
           <div className="crm-profile-block-head">
             <div className="crm-profile-block-title">پیش‌فاکتور <span dir="ltr">{rec.number}</span></div>
             <div className="crm-table-actions">
-              {rec.status === 'approved' && !rec.cancelled && <button type="button" className="crm-btn-ghost" onClick={() => setDocs(true)}><DownloadIcon />اسناد</button>}
+              {!rec.cancelled && <button type="button" className="crm-btn-ghost" onClick={() => setDocs(true)}><DownloadIcon />اسناد</button>}
               {canApprove && <button type="button" className="crm-btn-primary" onClick={approve} disabled={busy}><CheckIcon />تأیید</button>}
               {canApprove && rec.status === 'pending' && <button type="button" className="crm-btn-ghost" onClick={() => setReason('reject')}><XCircleIcon />رد</button>}
               {canDelete && <button type="button" className="crm-btn-danger" onClick={() => setReason('delete')}><TrashIcon />حذف</button>}
@@ -545,6 +561,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
                 onSelect={pickConsignee}
                 placeholder="نام گیرنده"
               />
+              {!ro && consignee.id && (!consignee.nationalId.trim() || !consignee.address.trim()) && <div className="crm-dup-warning -show">شناسه ملی یا آدرس این گیرنده ثبت نشده است؛ در اسناد چاپی خالی می‌ماند. ابتدا آن را در «گیرندگان» تکمیل کنید و سپس گیرنده را دوباره انتخاب کنید.</div>}
             </div>
             <div className="crm-field">
               <label>خریدار</label>
@@ -556,7 +573,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
             </div>
             <div className="crm-field">
               <label>ارز</label>
-              <Dropdown value={f.currency} onChange={set('currency')} options={currencyOpts} placeholder="انتخاب کنید" disabled={ro} />
+              <Dropdown value={f.currency} onChange={set('currency')} options={currencyOpts} placeholder="انتخاب کنید" disabled={ro || (amend && rec.payments.length > 0)} />
             </div>
             <div className="crm-field">
               <label>نحوه حمل</label>
@@ -602,7 +619,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
             </div>
             <div className="crm-field -span3">
               <label>شرایط پرداخت</label>
-              <input className="crm-input" dir="ltr" value={f.termsPayment} onChange={setInput('termsPayment')} maxLength={500} placeholder="مثلاً: 100% Thirty days after BL date." disabled={ro} />
+              <input className="crm-input" dir="ltr" value={f.termsPayment} onChange={(e) => { const v = e.target.value; setF((s) => ({ ...s, termsPayment: v, notes: syncPaymentLine(s.notes, v) })); }} maxLength={500} placeholder="مثلاً: 100% Thirty days after BL date." disabled={ro} />
             </div>
             <div className="crm-field -span3">
               <label>توضیحات</label>
@@ -669,8 +686,8 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
               </div>
               {termInput('relevantLocation', 'محل تحویل مربوطه')}
               {termInput('portLoading', 'بندر / فرودگاه بارگیری')}
-              {termInput('portDischarge', 'بندر / فرودگاه تخلیه')}
-              {termInput('finalDelivery', 'محل نهایی تحویل')}
+              {termInput('portDischarge', 'بندر / فرودگاه تخلیه', 0, true)}
+              {termInput('finalDelivery', 'محل نهایی تحویل', 0, true)}
               {termInput('packages', 'نوع و تعداد بسته‌بندی')}
               <div className="crm-field">
                 <label>مجموع وزن ناخالص</label>
@@ -710,14 +727,15 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
 
       {rec && tab === 'payments' && <ProformaPayments rec={rec} user={user} onRec={onRec} onChanged={onChanged} pay={pay} setPay={setPay} lock={lock} />}
       {rec && tab === 'bols' && <ProformaBols rec={rec} onRec={onRec} onChanged={onChanged} lock={lock} />}
-      {rec && tab === 'comments' && !feedLoaded && (
+      {rec && (tab === 'comments' || tab === 'history') && !feedLoaded && (
         <div className="crm-empty">
-          {feedFailed ? <>بارگذاری مکاتبات ناموفق بود <button type="button" className="crm-btn-ghost" onClick={() => setFeedTry((n) => n + 1)}>تلاش دوباره</button></> : 'در حال بارگذاری…'}
+          {feedFailed ? <>بارگذاری ناموفق بود <button type="button" className="crm-btn-ghost" onClick={() => setFeedTry((n) => n + 1)}>تلاش دوباره</button></> : 'در حال بارگذاری…'}
         </div>
       )}
-      {rec && (tab === 'reminders' || (tab === 'comments' && feedLoaded)) && (
+      {rec && (tab === 'reminders' || ((tab === 'comments' || tab === 'history') && feedLoaded)) && (
         <CompanyActivityTabs
-          tab={tab === 'comments' ? 'correspondence' : 'reminders'}
+          tab={tab === 'comments' ? 'correspondence' : tab === 'history' ? 'changelog' : 'reminders'}
+          changes={tab === 'history' ? (changes || []).map((c) => ({ ...c, text: changeText(c) })) : undefined}
           company={rec.buyer}
           refId={rec.id}
           feed={feed || []}

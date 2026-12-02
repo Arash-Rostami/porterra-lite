@@ -53,3 +53,6 @@ next-env.d.ts
 
 # document uploads (persistent path on the server)
 /uploads
+
+# prototype with real customer data (kept outside the repo)
+/public/panel_mostaqel_moshtarian.html

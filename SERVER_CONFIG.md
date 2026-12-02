@@ -72,6 +72,13 @@ New uploads (logos, stamps, receipts, BOL images) are written to `uploads/docume
 9. Data import: **done once on 2026-11-26** (45 proformas, 71 payments, 21 consignees, 3 issuers, products under `CAT-documents`, via a generated SQL file; the importer script was removed afterwards). To reproduce the data on another server, restore the production backup (database + the `uploads` folder) — do not restore a local dump: it carries test rows and `payments.recorded_by` holds local `users.id` values. Imported rows have `imp-` ids; the removal SQL is in `db/README.md`.
 10. Rollback is a separate, destructive file: `db/production-documents-rollback.sql` (backup first — database AND the `uploads` folder; one submission; it does not touch the files, delete `uploads/documents/` by hand afterwards if you want them gone). Redeploy the **previous build first**, then run the file (the new build selects `users.access` and fails on every request once the column is gone). The file deactivates documents-only users (`access='documents'`, not admin/developer) so they do not become full-scope CRM users; re-enable them by hand if wanted.
 
+### Saved document copies (Stage 4)
+
+- A database created before this feature needs the two `CREATE TABLE IF NOT EXISTS` statements for `generated_docs` and `generated_doc_views` from `db/schema.sql` (one phpMyAdmin submission, backup first) BEFORE deploying the build. A fresh install gets them from `db/schema.sql`. Production already has them (applied 2026-12-02).
+- The saved PDFs are files under the permanent uploads path (`uploads/documents/gen-*`), NOT in the database dump: back up and restore the database and the uploads folder together, otherwise copies return 404.
+- Upload size: copies are capped at 6 MB. Only about 1.9 MB has been proven through the Chabokan proxy so far — after deploying, save one real ~5 MB PDF and confirm it works.
+- Disk growth estimate (not measured): about 1 GB per year at ~20 proformas a month × 4 documents × 2 versions; check real file sizes after the first week.
+
 ### Browser/runtime checklist for the owner (never run in a browser yet)
 
 1. Sign in as a documents-only, a CRM-only and a both-access user: chooser on `/`, header switcher (both-access only), bell contents per workspace, `/messages` renders the right shell.

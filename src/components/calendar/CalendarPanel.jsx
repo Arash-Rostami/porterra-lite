@@ -23,12 +23,12 @@ function titleOf(cursor, view, jalali) {
   return view === 'day' ? `${jalali ? jd : cursor.getDate()} ${base}` : base;
 }
 
-export default function CalendarPanel({ records, reminders, extraEvents = NO_EXTRA, onOpenExtra, onRange, agentOptions, legend, reminderForm = true, onOpenReminder, reminderSubject, onSubmitReminder }) {
+export default function CalendarPanel({ records, reminders, extraEvents = NO_EXTRA, onOpenExtra, onRange, agentOptions, legend, reminderForm = true, initialView = 'month', onOpenReminder, reminderSubject, onSubmitReminder }) {
   const calendar = useUiStore((u) => u.calendar);
   const currentUser = useStore((s) => s.currentUser);
   const jalali = calendar === 'jalali';
   const [cursor, setCursor] = useState(() => new Date());
-  const [view, setView] = useState('month');
+  const [view, setView] = useState(initialView);
   const [agent, setAgent] = useState('');
   const [selected, setSelected] = useState(() => isoOf(new Date()));
   const [form, setForm] = useState({ company: '', time: '', text: '', date: '' });

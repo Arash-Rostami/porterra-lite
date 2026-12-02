@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import AssistantBox from './AssistantBox.jsx';
 
 const SHORTCUTS = [
   { href: '/documents/customers?state=debt', title: 'بدهکاران', note: 'مشتریانی که مانده پرداخت دارند' },
@@ -12,20 +13,23 @@ const SHORTCUTS = [
   { href: '/documents', title: 'کار فوری', note: 'فهرست کارهای فوری در داشبورد' },
 ];
 
-export default function AssistantPanel() {
+const goTo = (
+  <div className="crm-history-list -flat">
+    {SHORTCUTS.map((s) => (
+      <Link key={s.href} href={s.href} className="crm-history-item">
+        <div className="crm-history-item-top"><b>{s.title}</b></div>
+        <div className="crm-history-item-notes">{s.note}</div>
+      </Link>
+    ))}
+  </div>
+);
+
+export default function AssistantPanel({ experts, initialQ }) {
   return (
     <div className="crm-tab-panel">
       <div className="crm-section">
         <div className="crm-section-title-row"><div className="crm-section-title">دستیار</div></div>
-        <div className="crm-history-list -flat">
-          {SHORTCUTS.map((s) => (
-            <Link key={s.href} href={s.href} className="crm-history-item">
-              <div className="crm-history-item-top"><b>{s.title}</b></div>
-              <div className="crm-history-item-notes">{s.note}</div>
-            </Link>
-          ))}
-        </div>
-        <div className="crm-required-note">پاسخ‌گویی با هوش مصنوعی فعال نیست؛ از میان‌برهای بالا برای رفتن به بخش‌های مرتبط استفاده کنید.</div>
+        <AssistantBox experts={experts} initialQ={initialQ} goTo={goTo} />
       </div>
     </div>
   );

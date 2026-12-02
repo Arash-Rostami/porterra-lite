@@ -1,30 +1,41 @@
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {query, withTransaction as runTransaction} from '../db.js';
-import {createNotification, escapeLike} from '../queries.js';
+import {createNotification, escapeLike, MESSAGE_CHANNELS} from '../queries.js';
 import {mentions} from '../mentions.js';
 import {dropFile, getFile, putFile} from './files.js';
+import {copyName, docNumber, docType} from './docs.js';
+import {isPdf} from './upload.js';
 import Utils from '../utils.js';
 import {
     addDays,
     assertBolOpen,
     assertDeletable,
+    assertCopyAllowed,
     assertEditable,
     assertLive,
+    assertPaymentDate,
     assertOwnerWritable,
     bolDraftApproval,
     bolReopen,
     bolSave,
     bolTransportOptions,
     calcTotals,
+    canAmend,
     canDecide,
+    canRemovePayment,
     convertPayment,
     decide,
     defaultExpert,
+    diffProforma,
     editDecision,
     expertOf,
     mergeSettings,
     overdueOf,
     MANAGER_PRINT_KEYS,
+    MAX_COPY_BYTES,
+    COPY_CAP_MESSAGE,
+    STALE_MESSAGE,
+    MAX_COPY_VERSIONS,
     PRINT_FORM_KEYS,
     refusal,
     remainingBalance,
@@ -114,10 +125,15 @@ const dupAs = (message) => (err) => {
 const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const fold = (s) => String(s).replace(/[۰-۹٠-٩]/g, (d) => String(Math.max(FA_DIGITS.indexOf(d), AR_DIGITS.indexOf(d)))).replace(/ي/g, 'ی').replace(/ك/g, 'ک');
-const search = (...cols) => (v) => {
-    const p = `%${escapeLike(fold(v))}%`;
-    return [`(${cols.map((c) => `${c} LIKE ?`).join(' OR ')})`, cols.map(() => p)];
+const searchBy = (id, cols) => (v) => {
+    const tokens = fold(v).split(/[\s‌]+/).filter(Boolean).slice(0, 6);
+    if (!tokens.length) return ['1=1', []];
+    const terms = id ? [...cols.map((c) => `${c} LIKE ?`), `EXISTS (SELECT 1 FROM bols bx WHERE bx.proforma_id=${id} AND (bx.number LIKE ? OR bx.ci_no LIKE ? OR bx.pl_no LIKE ?))`, `EXISTS (SELECT 1 FROM proforma_items ix WHERE ix.proforma_id=${id} AND (ix.name LIKE ? OR ix.hs LIKE ?))`] : cols.map((c) => `${c} LIKE ?`);
+    const marks = cols.length + (id ? 5 : 0);
+    return [`(${tokens.map(() => `(${terms.join(' OR ')})`).join(' AND ')})`, tokens.flatMap((t) => Array(marks).fill(`%${escapeLike(t)}%`))];
 };
+const search = (...cols) => searchBy(null, cols);
+const searchDeep = (id, ...cols) => searchBy(id, cols);
 
 const expertIn = (v) => {
     const keys = String(v).split(',').filter(Boolean);
@@ -356,9 +372,8 @@ const LIST = spec(
 const FULL = [...LIST, ...spec('issuerAddress', 'consigneeNationalId', 'consigneeAddress', 'consigneePostal', 'consigneeEmail', 'form:j')];
 const LOCK = spec('id', 'number', 'buyer', 'currency', 'status', 'cancelled:b', 'total:n', 'freight:n', 'incoterm', 'transport', 'issuerId', 'expert', 'issuedBy', 'arrival:d', 'balanceDue:d', 'form:j', 'updatedAt:n');
 
-const STALE = 'این پیش‌فاکتور در این فاصله تغییر کرده است؛ پنجره را دوباره باز کنید';
 const assertFresh = (cur, expected) => {
-    if (expected !== undefined && Number(expected) !== cur.updatedAt) throw refusal(STALE);
+    if (expected !== undefined && Number(expected) !== cur.updatedAt) throw refusal(STALE_MESSAGE);
 };
 const ITEM = spec('id', 'proformaId', 'position:n', 'name', 'unit', 'manufacturer', 'grade', 'origin', 'hs', 'quantity:n', 'price:n', 'netWeight:n', 'grossWeight:n');
 const PAYMENT = spec('id', 'proformaId', 'date:d', 'amount:n', 'original:n', 'currency', 'rate:n', 'category', 'method', 'place', 'note', 'recordedBy', 'createdAt:n');
@@ -400,7 +415,7 @@ const PROFORMA_LIST = {
         from: (v) => ['p.`date`>=?', [v]],
         to: (v) => ['p.`date`<=?', [v]],
         mine: expertIn,
-        q: search('p.`buyer`', 'p.`number`', 'p.`consignee_name`', 'p.`supplier`', 'p.`goods`', 'p.`destination`', 'p.`contract`'),
+        q: searchDeep('p.`id`', 'p.`buyer`', 'p.`number`', 'p.`consignee_name`', 'p.`supplier`', 'p.`goods`', 'p.`destination`', 'p.`contract`'),
     },
 };
 
@@ -581,15 +596,25 @@ export async function createProforma(user, input) {
     return input.id;
 }
 
+async function logChanges(conn, user, id, before, ts) {
+    if (!before) return;
+    const rows = diffProforma(before, await readProforma(id, conn)).map((d, i) => ({
+        id: `CHG-${ts}-${i}-${randomUUID().slice(0, 8)}`, companyKey: PROFORMA_THREAD, type: 'change', ts, author: byName(user),
+        text: JSON.stringify({field: d.field, from: d.from, to: d.to}), ref: id,
+    }));
+    if (rows.length) await insertRows(conn, 'customer_activity', ACTIVITY, rows);
+}
+
 export async function updateProforma(user, id, patch) {
     await withTransaction(async (conn) => {
         const cur = await lockProforma(conn, id);
         assertEditable(cur);
         assertFresh(cur, patch.expectedUpdatedAt);
         const now = Date.now();
-        if (cur.status === 'approved') {
+        const before = cur.status === 'approved' ? await readProforma(id, conn) : null;
+        if (cur.status === 'approved' && !canAmend(user)) {
             if (Object.keys(patch).some((k) => patch[k] !== undefined && k !== 'form' && k !== 'expectedUpdatedAt' && !APPROVED_EDITABLE.includes(k))) throw refusal('پیش‌فاکتور تأیید‌شده قابل ویرایش نیست؛ فقط شرایط و حمل، کارشناس و تاریخ‌ها قابل تغییر است');
-            const changed = APPROVED_EDITABLE.filter((k) => patch[k] !== undefined && patch[k] !== cur[k]);
+            const changed = APPROVED_EDITABLE.filter((k) => patch[k] !== undefined && patch[k] !== (k === 'expert' ? expertOf(cur) : cur[k]));
             if (changed.length && !canDecide(user) && Utils.recipientKey(user) !== expertOf(cur)) throw refusal('تغییر کارشناس و تاریخ‌ها فقط توسط مدیر یا کارشناس پیش‌فاکتور ممکن است');
             if (changed.includes('expert') && patch.expert) await assertExpert(conn, patch.expert);
             const merged = {...(cur.form || {})};
@@ -597,13 +622,15 @@ export async function updateProforma(user, id, patch) {
             for (const k of keys) if (patch.form && Object.prototype.hasOwnProperty.call(patch.form, k)) merged[k] = patch.form[k];
             await patchRow(conn, 'proformas', FULL, id, {...Object.fromEntries(changed.map((k) => [k, patch[k]])), form: merged, updatedAt: now});
             if (changed.includes('expert') && patch.expert) await notify(conn, [patch.expert], user, cur, `پیش‌فاکتور ${cur.number} (${cur.buyer}) به شما ارجاع شد`);
+            await logChanges(conn, user, id, before, now);
             return;
         }
+        if (before && before.payments.length && patch.currency !== undefined && patch.currency !== cur.currency) throw refusal('پس از ثبت پرداخت، تغییر ارز ممکن نیست');
         const set = {updatedAt: now, ...editDecision(cur)};
         for (const k of ['number', 'date', 'currency', 'incoterm', 'transport', 'destination', 'supplier', 'goods', 'quantity', 'advancePct', 'balanceDue', 'arrival', 'contract', 'shipment', 'expert']) {
-            if (patch[k] !== undefined) set[k] = patch[k];
+            if (patch[k] !== undefined && !(k === 'expert' && !cur.expert && patch.expert === expertOf(cur))) set[k] = patch[k];
         }
-        if (patch.expert && patch.expert !== cur.expert) await assertExpert(conn, patch.expert);
+        if (patch.expert && patch.expert !== expertOf(cur)) await assertExpert(conn, patch.expert);
         if (patch.buyer !== undefined) set.buyer = patch.buyer || (patch.consignee && patch.consignee.name) || cur.buyer;
         if (patch.issuerId !== undefined && patch.issuerId !== cur.issuerId) Object.assign(set, await snapshotIssuer(conn, patch.issuerId));
         if (patch.consignee !== undefined) {
@@ -612,12 +639,17 @@ export async function updateProforma(user, id, patch) {
         }
         const lumpSum = Boolean(patch.lumpSum ?? (patch.form && patch.form.lumpSum) ?? (cur.form && cur.form.lumpSum));
         if (patch.form !== undefined || patch.lumpSum !== undefined) set.form = buildForm(patch.form !== undefined ? patch.form : cur.form, lumpSum);
-        if (patch.items !== undefined) {
+        const itemsChanged = patch.items !== undefined && (!before || patch.items.length !== before.items.length || patch.items.some((x, i) => Number(x.quantity) !== Number(before.items[i].quantity) || Number(x.price) !== Number(before.items[i].price) || (x.name || '') !== (before.items[i].name || '') || (x.unit || '') !== (before.items[i].unit || '')));
+        if (itemsChanged) {
             const summary = summarizeItems(patch.items);
             if (patch.goods === undefined) set.goods = summary.goods;
             if (patch.quantity === undefined) set.quantity = summary.quantity;
         }
-        if (['items', 'freight', 'incoterm', 'lumpSum', 'form'].some((k) => patch[k] !== undefined)) {
+        const totalsStale = !before || itemsChanged
+            || (patch.freight !== undefined && Number(patch.freight) !== Number(before.freight))
+            || (patch.incoterm !== undefined && patch.incoterm !== before.incoterm)
+            || lumpSum !== Boolean(before.form && before.form.lumpSum);
+        if (totalsStale && ['items', 'freight', 'incoterm', 'lumpSum', 'form'].some((k) => patch[k] !== undefined)) {
             const items = patch.items !== undefined
                 ? patch.items
                 : (await exec(conn, 'SELECT `quantity`,`price` FROM `proforma_items` WHERE `proforma_id`=?', [id])).map((r) => ({quantity: Number(r.quantity), price: Number(r.price)}));
@@ -633,6 +665,8 @@ export async function updateProforma(user, id, patch) {
         if (set.status === 'pending' && cur.status !== 'pending') {
             await notify(conn, await deciderKeys(conn), user, {...cur, ...set}, pendingText({...cur, ...set}));
         }
+        if (before && patch.expert && patch.expert !== expertOf(cur)) await notify(conn, [patch.expert], user, cur, `پیش‌فاکتور ${cur.number} (${cur.buyer}) به شما ارجاع شد`);
+        await logChanges(conn, user, id, before, now);
     });
 }
 
@@ -663,17 +697,110 @@ export async function deleteProforma(user, id, reason) {
         assertDeletable(cur, user, reason);
         await exec(conn, "DELETE FROM `notifications` WHERE `type`='proforma' AND `cust_key`=?", [id]);
         await notify(conn, [...(await deciderKeys(conn)), expertOf(cur), cur.issuedBy], user, cur, `پیش‌فاکتور ${cur.number} (${cur.buyer}) حذف شد — علت: ${String(reason).slice(0, 300)}`, null);
-        const [payments, bols] = await Promise.all([
+        const [payments, bols, copies] = await Promise.all([
             exec(conn, 'SELECT `id` FROM `payments` WHERE `proforma_id`=?', [id]),
             exec(conn, 'SELECT `id` FROM `bols` WHERE `proforma_id`=?', [id]),
+            exec(conn, 'SELECT `id` FROM `generated_docs` WHERE `proforma_id`=?', [id]),
         ]);
+        dropAfterCommit(conn, copies.map((r) => r.id));
         await deleteOwned(conn, 'proforma', [id]);
         await deleteOwned(conn, 'payment', payments.map((r) => r.id));
         await deleteOwned(conn, 'bol', bols.map((r) => r.id));
+        await exec(conn, "UPDATE `customer_activity` SET `ref`=NULL WHERE `ref`=? AND `type`='message'", [id]);
         await exec(conn, 'DELETE FROM `customer_activity` WHERE `ref`=?', [id]);
         await exec(conn, 'DELETE FROM `reminders` WHERE `ref`=?', [id]);
         await exec(conn, 'DELETE FROM `proformas` WHERE `id`=?', [id]);
     });
+}
+
+const copyMeta = (r, sourceUpdated) => ({
+    id: r.id,
+    doc: r.doc,
+    bolId: r.bol_id,
+    version: Number(r.version),
+    number: r.number,
+    name: r.name,
+    size: Number(r.size),
+    createdBy: r.created_by,
+    createdByName: r.created_by_name,
+    createdAt: Number(r.created_at),
+    sourceUpdatedAt: Number(r.source_updated_at),
+    outdated: Number(r.source_updated_at) < Number(sourceUpdated),
+});
+
+export async function saveCopy(user, proformaId, {doc, bolId, expectedUpdatedAt}, buf) {
+    return withTransaction(async (conn) => {
+        const cur = await lockProforma(conn, proformaId);
+        assertFresh(cur, expectedUpdatedAt);
+        const type = docType(doc);
+        const slot = type.needsBol ? bolId || '' : '';
+        let bol = null;
+        if (type.needsBol && slot) {
+            const rows = await exec(conn, `SELECT ${selectOf(BOL)} FROM \`bols\` WHERE \`id\`=? AND \`proforma_id\`=? FOR UPDATE`, [slot, proformaId]);
+            if (rows.length) bol = fromRow(BOL, rows[0]);
+        }
+        assertCopyAllowed({...cur, bols: bol ? [bol] : []}, doc, slot);
+        if (type.field && !(bol && bol[type.field])) throw refusal('ابتدا شماره فاکتور/پکینگ لیست را در پنجره اسناد وارد کنید');
+        if (!isPdf(buf) || buf.length > MAX_COPY_BYTES) throw refusal('فایل PDF معتبر نیست یا حجم آن بیش از حد مجاز است');
+        const [last] = await exec(conn, 'SELECT * FROM `generated_docs` WHERE `proforma_id`=? AND `doc`=? AND `bol_id`=? ORDER BY `version` DESC LIMIT 1', [proformaId, doc, slot]);
+        if (last && Number(last.source_updated_at) === cur.updatedAt) return {...copyMeta(last, cur.updatedAt), existing: true};
+        const [{next}] = await exec(conn, 'SELECT COALESCE(MAX(`version`),0)+1 AS `next` FROM `generated_docs` WHERE `proforma_id`=? AND `doc`=? AND `bol_id`=?', [proformaId, doc, slot]);
+        const version = Number(next);
+        if (version > MAX_COPY_VERSIONS) throw refusal(COPY_CAP_MESSAGE);
+        const number = docNumber(type, cur, bol);
+        const row = {
+            id: `gen-${Date.now()}-${randomUUID().replace(/-/g, '').slice(0, 6)}`,
+            doc,
+            bol_id: slot,
+            version,
+            number,
+            name: copyName(type, number, version),
+            size: buf.length,
+            created_by: String(user.id).slice(0, 64),
+            created_by_name: byName(user),
+            created_at: Date.now(),
+            source_updated_at: cur.updatedAt,
+        };
+        const fresh = freshFiles.get(conn);
+        if (fresh) fresh.push(row.id);
+        await putFile(row.id, buf);
+        await exec(
+            conn,
+            'INSERT INTO `generated_docs` (`id`,`proforma_id`,`bol_id`,`doc`,`version`,`number`,`name`,`size`,`sha256`,`source_updated_at`,`created_by`,`created_by_name`,`created_at`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [row.id, proformaId, slot, doc, version, number, row.name, row.size, createHash('sha256').update(buf).digest('hex'), row.source_updated_at, row.created_by, row.created_by_name, row.created_at],
+        );
+        return copyMeta(row, cur.updatedAt);
+    });
+}
+
+export async function listCopies(proformaId, withViews) {
+    const [rows, counts] = await Promise.all([
+        exec(null, 'SELECT g.`id`,g.`doc`,g.`bol_id`,g.`version`,g.`number`,g.`name`,g.`size`,g.`source_updated_at`,g.`created_by`,g.`created_by_name`,g.`created_at`,p.`updated_at` AS `proforma_updated_at` FROM `generated_docs` g JOIN `proformas` p ON p.`id`=g.`proforma_id` WHERE g.`proforma_id`=? ORDER BY g.`created_at` DESC, g.`id`', [proformaId]),
+        withViews
+            ? exec(null, 'SELECT `doc_id`,COUNT(*) AS `views`,MAX(`ts`) AS `last_view_at` FROM `generated_doc_views` WHERE `doc_id` IN (SELECT `id` FROM `generated_docs` WHERE `proforma_id`=?) GROUP BY `doc_id`', [proformaId])
+            : [],
+    ]);
+    const seen = new Map(counts.map((c) => [c.doc_id, c]));
+    return rows.map((r) => {
+        const meta = copyMeta(r, r.proforma_updated_at);
+        if (!withViews) return meta;
+        const v = seen.get(r.id);
+        return {...meta, views: v ? Number(v.views) : 0, lastViewAt: v ? Number(v.last_view_at) : null};
+    });
+}
+
+export async function openCopy(user, proformaId, copyId, action) {
+    const rows = await exec(null, 'SELECT `id`,`name` FROM `generated_docs` WHERE `id`=? AND `proforma_id`=? LIMIT 1', [copyId, proformaId]);
+    if (!rows.length) return null;
+    const buf = await getFile(copyId);
+    if (!buf) return null;
+    await exec(null, 'INSERT INTO `generated_doc_views` (`doc_id`,`user_id`,`user_name`,`action`,`ts`) VALUES (?,?,?,?,?)', [copyId, String(user.id).slice(0, 64), byName(user), action === 'download' ? 'download' : 'view', Date.now()]);
+    return {buf, name: rows[0].name};
+}
+
+export async function listCopyViews(proformaId, copyId) {
+    const rows = await exec(null, 'SELECT v.`user_name`,v.`action`,v.`ts` FROM `generated_doc_views` v JOIN `generated_docs` g ON g.`id`=v.`doc_id` WHERE v.`doc_id`=? AND g.`proforma_id`=? ORDER BY v.`ts` DESC, v.`id` DESC LIMIT 500', [copyId, proformaId]);
+    return rows.map((r) => ({userName: r.user_name, action: r.action, ts: Number(r.ts)}));
 }
 
 const syncPaid = (conn, id) => exec(
@@ -682,10 +809,13 @@ const syncPaid = (conn, id) => exec(
     [id, Date.now(), id],
 );
 
+const touchProforma = (conn, id) => exec(conn, 'UPDATE `proformas` SET `updated_at`=? WHERE `id`=?', [Date.now(), id]);
+
 export async function addPayment(user, proformaId, p) {
     await withTransaction(async (conn) => {
         const cur = await lockProforma(conn, proformaId);
         assertLive(cur);
+        assertPaymentDate(p.date);
         const {fx} = await getDocSettings(conn);
         const c = convertPayment(cur.currency, p.amount, p.currency || cur.currency, p.rate, fx);
         const row = {
@@ -700,11 +830,11 @@ export async function addPayment(user, proformaId, p) {
 export async function removePayment(user, proformaId, paymentId, cancelOnly = false) {
     await withTransaction(async (conn) => {
         assertLive(await lockProforma(conn, proformaId));
-        const rows = await exec(conn, 'SELECT `recorded_by` FROM `payments` WHERE `id`=? AND `proforma_id`=?', [paymentId, proformaId]);
+        const rows = await exec(conn, 'SELECT `recorded_by`,`created_at` FROM `payments` WHERE `id`=? AND `proforma_id`=?', [paymentId, proformaId]);
         if (!rows.length) throw refusal('پرداخت پیدا نشد');
         const receipt = (await exec(conn, "SELECT 1 FROM `attachments` WHERE `owner`='payment' AND `owner_id`=? LIMIT 1", [paymentId])).length > 0;
         if (cancelOnly && receipt) throw refusal('فیش این پرداخت ثبت شده است؛ پرداخت حذف نشد');
-        if (!canDecide(user) && (rows[0].recorded_by !== user.id || receipt)) throw refusal('حذف پرداخت فقط توسط مدیر یا مدیر سیستم ممکن است');
+        if (!canRemovePayment(user, {recordedBy: rows[0].recorded_by, hasReceipt: receipt, createdAt: Number(rows[0].created_at)}, (await getDocSettings(conn)).receiptRequired, {cancelOnly})) throw refusal('حذف پرداخت فقط توسط مدیر یا مدیر سیستم ممکن است');
         await exec(conn, 'DELETE FROM `payments` WHERE `id`=?', [paymentId]);
         await deleteOwned(conn, 'payment', [paymentId]);
         await syncPaid(conn, proformaId);
@@ -724,6 +854,7 @@ export async function addBol(proformaId, b) {
             const same = await exec(conn, 'SELECT 1 FROM `bols` WHERE `id`=? AND `proforma_id`=?', [b.id, proformaId]);
             if (!same.length) throw refusal('این بارنامه قبلاً ثبت شده');
         });
+        await touchProforma(conn, proformaId);
     });
 }
 
@@ -740,6 +871,7 @@ export async function patchBol(user, proformaId, bolId, input) {
         else if (input.action) set = bolDraftApproval(bol, input.action === 'approve-draft', byName(user), now);
         else if (Object.entries(input.patch).some(([k, v]) => v !== undefined && !['ciNo', 'plNo', 'ciDate', 'plDate'].includes(k))) assertBolOpen(bol);
         await patchRow(conn, 'bols', BOL, bolId, set);
+        await touchProforma(conn, proformaId);
     });
 }
 
@@ -749,6 +881,7 @@ export async function removeBol(proformaId, bolId) {
         const res = await exec(conn, 'DELETE FROM `bols` WHERE `id`=? AND `proforma_id`=?', [bolId, proformaId]);
         if (!res.affectedRows) throw refusal('بارنامه پیدا نشد');
         await deleteOwned(conn, 'bol', [bolId]);
+        await touchProforma(conn, proformaId);
     });
 }
 
@@ -760,6 +893,7 @@ export async function listDocExperts(conn) {
 export async function saveDocSettings(user, body) {
     if (!canDecide(user)) throw refusal('ذخیره تنظیمات فقط توسط مدیر یا مدیر سیستم ممکن است');
     const settings = mergeSettings(body);
+    if (!canAmend(user)) settings.receiptRequired = (await getDocSettings()).receiptRequired;
     await exec(null, "INSERT INTO `presets` (`id`,`kind`,`owner`,`name`,`body`) VALUES ('setting-app','setting','','app',?) ON DUPLICATE KEY UPDATE `body`=VALUES(`body`)", [JSON.stringify(settings)]);
     return settings;
 }
@@ -769,8 +903,18 @@ const COMMENT = spec('id', 'ts:n', 'author', 'text');
 const PROFORMA_THREAD = '#proforma';
 
 export async function listProformaComments(id, conn) {
-    const rows = await exec(conn, `SELECT ${selectOf(COMMENT)} FROM \`customer_activity\` WHERE \`ref\`=? AND \`type\`='comment' ORDER BY \`ts\` DESC LIMIT 200`, [id]);
+    const rows = await exec(conn, `SELECT ${selectOf(COMMENT)} FROM \`customer_activity\` WHERE \`ref\`=? AND \`type\` IN ('comment','message') ORDER BY \`ts\` DESC LIMIT 200`, [id]);
     return rows.map((r) => fromRow(COMMENT, r));
+}
+
+export async function listProformaChanges(id, conn) {
+    const rows = await exec(conn, `SELECT ${selectOf(COMMENT)} FROM \`customer_activity\` WHERE \`ref\`=? AND \`type\`='change' ORDER BY \`ts\` DESC, \`id\` LIMIT 500`, [id]);
+    return rows.map((r) => {
+        const {text, ...rest} = fromRow(COMMENT, r);
+        let parsed = {};
+        try { parsed = JSON.parse(text); } catch { parsed = {field: 'text', from: '', to: text}; }
+        return {...rest, ...parsed};
+    });
 }
 
 export async function addProformaComment(user, id, input) {
@@ -795,6 +939,19 @@ export async function addProformaComment(user, id, input) {
     return comment;
 }
 
+export async function addProformaMessage(user, ref, activity, notifications) {
+    let number;
+    await withTransaction(async (conn) => {
+        const cur = await lockProforma(conn, ref);
+        number = cur.number;
+        await insertRows(conn, 'customer_activity', ACTIVITY, [{...activity, companyKey: MESSAGE_CHANNELS.documents, type: 'message', ref}]).catch(dupAs('این شناسه قبلاً ثبت شده'));
+        for (const n of notifications || []) await createNotification(n, conn);
+        const told = new Set((notifications || []).map((n) => n.forAgent));
+        await notify(conn, [expertOf(cur), cur.issuedBy].filter((k) => !told.has(k)), user, cur, `${activity.author} از پیام‌رسان در مکاتبات پیش‌فاکتور ${cur.number}: ${activity.text.slice(0, 120)}`);
+    });
+    return number;
+}
+
 const PUSH = {
     filters: {
         status: statusFilter,
@@ -816,7 +973,7 @@ const OUTER = {
     filters: {
         urgent: (v) => [v === '2' ? `(${URGENT}>0 OR (f.status='pending' AND f.cancelled=0))` : `${URGENT}>0`, []],
         overdue: () => ['f.od_amount>0.01', []],
-        q: search('f.buyer', 'f.number', 'f.supplier', 'f.goods', 'f.destination', 'f.contract'),
+        q: searchDeep('f.id', 'f.buyer', 'f.number', 'f.supplier', 'f.goods', 'f.destination', 'f.contract'),
     },
 };
 
@@ -867,7 +1024,7 @@ const MEASURES = {
     usdCredit: 'SUM(IF(f.cancelled=1,f.paid/f.rate,0))',
     usd: 'SUM(f.od_amount/f.rate)',
     overdue: 'SUM(f.od_amount>0.01)',
-    urgent: `SUM(${URGENT})`,
+    urgent: `SUM(${URGENT}>0)`,
     transit: 'SUM(f.transit)',
     maxDays: 'MAX(f.od_days)',
     currencies: 'GROUP_CONCAT(DISTINCT f.currency)',
@@ -924,8 +1081,8 @@ export async function dashboardSummary(q, conn) {
         run({overdue: '1'}, {by: 'age', measures: ['n', 'usd'], sort: 'k', dir: 'asc'}),
         exec(
             conn,
-            `SELECT COUNT(*) AS n,SUM(pay.amount/${rate.sql}) AS usd FROM payments pay JOIN proformas p ON p.id=pay.proforma_id WHERE pay.date>=? AND p.cancelled=0${push.sql ? ` AND ${push.sql}` : ''}`,
-            [...rate.params, addDays(today, -30), ...push.params],
+            `SELECT COUNT(*) AS n,SUM(pay.amount/${rate.sql}) AS usd FROM payments pay JOIN proformas p ON p.id=pay.proforma_id WHERE pay.date>=? AND pay.date<=? AND p.cancelled=0${push.sql ? ` AND ${push.sql}` : ''}`,
+            [...rate.params, addDays(today, -30), today, ...push.params],
         ),
     ]);
     return {
@@ -1064,7 +1221,7 @@ export async function monthsSummary(q, conn) {
     const settings = await getDocSettings(conn);
     const today = todayIso();
     const mq = {...q, from: q.from || addDays(today, -190)};
-    const {rows} = await groupRecords(factCfg(settings, today, mq), mq, {by: 'date', measures: ['n'], sort: 'k', dir: 'asc'}, conn);
+    const {rows} = await groupRecords(factCfg(settings, today, mq), mq, {by: 'date', measures: ['n', 'usdTotal', 'usdPaid', 'usdRem'], sort: 'k', dir: 'asc'}, conn);
     return {days: rows};
 }
 

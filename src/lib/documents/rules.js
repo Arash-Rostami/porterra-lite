@@ -1,4 +1,5 @@
 import Utils from '../utils.js';
+import { DOC_TYPES } from './docs.js';
 
 export const refusal = (message) => Object.assign(new Error(`VALIDATION: ${message}`), { code: 'VALIDATION' });
 
@@ -24,7 +25,7 @@ export const AGE_BUCKETS = ['۰–۳۰ روز', '۳۱–۶۰ روز', '۶۱–۹
 
 const DECIDER_ROLES = ['manager', 'admin', 'developer'];
 
-const DEFAULT_SETTINGS = { fx: FX_DEFAULT, advDays: 7, balDays: 60, transportModes: [] };
+const DEFAULT_SETTINGS = { fx: FX_DEFAULT, advDays: 7, balDays: 60, transportModes: [], receiptRequired: true };
 
 export const PRINT_FORM_KEYS = [
   'validity', 'freightForwarder', 'countryBeneficiary', 'transShipment', 'countryOrigin', 'countryDestination', 'partialShipment', 'relevantLocation',
@@ -74,12 +75,13 @@ export function mergeSettings(body) {
     advDays: Math.min(Math.max(parseInt(s.advDays, 10) || 7, 0), 3650),
     balDays: Math.min(Math.max(parseInt(s.balDays, 10) || 60, 0), 3650),
     transportModes: Array.isArray(s.transportModes) ? s.transportModes.filter((t) => typeof t === 'string' && t) : [],
+    receiptRequired: s.receiptRequired !== false,
   };
 }
 
 export function incotermConfig(term, lumpSum = false) {
   const base = INCOTERMS[term] || INCOTERMS.CFR;
-  return base.showFreight && lumpSum ? { ...base, basis: term, showFreight: false } : base;
+  return base.showFreight && lumpSum ? { ...base, basis: term || base.basis, showFreight: false } : base;
 }
 
 export function bolTransportOptions(proforma, current, extra = []) {
@@ -118,11 +120,83 @@ export function syncPaymentLine(notes, terms) {
   return clause && typeof notes === 'string' && re.test(notes) ? notes.replace(re, () => clause) : notes;
 }
 
+export function sheetTotals(rec) {
+  const cfg = incotermConfig(rec.incoterm, Boolean(rec.form && rec.form.lumpSum) || !(num(rec.freight) > 0));
+  const freight = cfg.showFreight ? num(rec.freight) : 0;
+  const total = num(rec.total);
+  return { cfg, freight, total, subtotal: round2(total - freight) };
+}
+
 export const canDecide = (user) => DECIDER_ROLES.includes(user && user.role);
+
+const CANCEL_WINDOW_MS = 15 * 60 * 1000;
+
+export const canRemovePayment = (user, { recordedBy, hasReceipt, createdAt }, receiptRequired, { cancelOnly = false, now = Date.now() } = {}) =>
+  canDecide(user) || (!!user && recordedBy === user.id && !hasReceipt && (!!receiptRequired || (cancelOnly && now - createdAt <= CANCEL_WINDOW_MS)));
+
+export const canAmend =(user) => !!user && (user.role === 'admin' || user.role === 'developer');
+
+export const MAX_COPY_VERSIONS = 50;
+export const COPY_CAP_MESSAGE = 'سقف ۵۰ نسخه ذخیره‌شده برای این سند پر شده است';
+export const STALE_MESSAGE = 'این پیش‌فاکتور در این فاصله تغییر کرده است؛ پنجره را دوباره باز کنید';
+export const MAX_COPY_BYTES = 6 * 1024 * 1024;
+
+export function assertCopyAllowed(rec, docValue, bolId) {
+  const type = DOC_TYPES.find((d) => d.value === docValue);
+  if (!type) throw refusal('نوع سند معتبر نیست');
+  if (rec.cancelled) throw refusal('پیش‌فاکتور لغو شده است؛ ذخیره نسخه ممکن نیست');
+  if (!type.needsBol) return;
+  if (rec.status !== 'approved') throw refusal('این سند فقط برای پیش‌فاکتور تأییدشده قابل ذخیره است');
+  if (!bolId || !(rec.bols || []).some((b) => b.id === bolId)) throw refusal('بارنامه پیدا نشد');
+}
+
+const DIFF_HEAD_BASICS = ['date', 'buyer', 'incoterm'];
+const DIFF_HEAD_TERMS = ['currency', 'transport', 'destination', 'supplier', 'freight', 'total', 'advancePct', 'balanceDue', 'arrival', 'expert', 'contract', 'shipment'];
+const DIFF_CONSIGNEE = [['name', 'consigneeName'], ['nationalId', 'consigneeNationalId'], ['address', 'consigneeAddress'], ['postal', 'consigneePostal'], ['email', 'consigneeEmail']];
+const DIFF_ITEM = ['name', 'unit', 'manufacturer', 'grade', 'origin', 'hs', 'quantity', 'price', 'netWeight', 'grossWeight'];
+
+const diffNorm = (v) => (v === undefined || v === null || v === '' ? '' : typeof v === 'object' ? JSON.stringify(v) : v);
+
+const diffSame = (a, b) => {
+  const x = diffNorm(a) === false ? '' : diffNorm(a);
+  const y = diffNorm(b) === false ? '' : diffNorm(b);
+  return x === y;
+};
+
+export function diffProforma(before, after) {
+  const b = before || {};
+  const a = after || {};
+  const out = [];
+  const push = (field, from, to) => {
+    if (!diffSame(from, to)) out.push({ field, from: diffNorm(from), to: diffNorm(to) });
+  };
+  push('number', b.number, a.number);
+  if (!diffSame(b.issuerId, a.issuerId)) out.push({ field: 'issuerId', from: diffNorm(b.issuerName), to: diffNorm(a.issuerName) });
+  for (const k of DIFF_HEAD_BASICS) push(k, b[k], a[k]);
+  for (const [k, col] of DIFF_CONSIGNEE) push(`consignee.${k}`, b[col], a[col]);
+  for (const k of DIFF_HEAD_TERMS) push(k, b[k], a[k]);
+  const bf = b.form || {};
+  const af = a.form || {};
+  for (const k of new Set([...Object.keys(bf), ...Object.keys(af)])) push(`form.${k}`, bf[k], af[k]);
+  const bi = b.items || [];
+  const ai = a.items || [];
+  const row = (it) => (it ? `${it.name || ''} × ${num(it.quantity)}` : '');
+  for (let i = 0; i < Math.max(bi.length, ai.length); i++) {
+    if (bi[i] && ai[i]) for (const c of DIFF_ITEM) push(`items.${i}.${c}`, bi[i][c], ai[i][c]);
+    else out.push({ field: `items.${i}`, from: row(bi[i]), to: row(ai[i]) });
+  }
+  return out;
+}
 
 export const expertOf = (rec) => (rec && (rec.expert || rec.issuedBy)) || '';
 
-export const defaultExpert = (user) => (user && user.role === 'agent' ? Utils.recipientKey(user) : null);
+export const defaultExpert = (user) => (user ? Utils.recipientKey(user) : null);
+
+export const PAYMENT_DATE_MESSAGE = 'تاریخ پرداخت نمی‌تواند در آینده باشد. لطفاً تاریخ را دوباره بررسی کنید.';
+
+export function assertPaymentDate(date, today = todayIso()) {
+  if (date > addDays(today, 1)) throw refusal(PAYMENT_DATE_MESSAGE);
+}
 
 export function assertLive(rec) {
   if (rec.cancelled) throw refusal('این پیش‌فاکتور لغو شده است');

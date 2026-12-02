@@ -148,6 +148,8 @@ export const CompanyRename = z.object({
 
 export const MessageInput = z.object({
     text: reqStr(5000),
+    ref: optStr(40).optional(),
+    channel: z.enum(['crm', 'documents']).optional(),
 });
 
 export const CompanyRef = z.object({
@@ -302,6 +304,7 @@ export const DocSettings = z.object({
     advDays: z.number().int().min(1).max(3650),
     balDays: z.number().int().min(1).max(3650),
     transportModes: z.array(z.string().max(64)).max(30),
+    receiptRequired: z.boolean().optional(),
 });
 
 export const ProformaComment = z.object({
@@ -439,6 +442,11 @@ export const BolAction = z.object({
         plDate: optIso.optional(),
     }).optional(),
 }).refine((v) => !!v.action !== !!v.patch, {message: 'exactly one of action or patch is required', path: ['action']});
+
+export const SavedCopyInput = z.object({
+    doc: z.enum(['pi', 'ci', 'pl', 'bol']),
+    bolId: z.string().max(40).optional(),
+});
 
 export const AttachmentInput = z.object({
     owner: z.enum(['issuer', 'proforma', 'payment', 'bol']),

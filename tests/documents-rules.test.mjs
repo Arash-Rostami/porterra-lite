@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as R from '../src/lib/documents/rules.js';
+import * as D from '../src/lib/documents/docs.js';
 
 const refused = { code: 'VALIDATION' };
 const SETTINGS = { advDays: 7, balDays: 60, fx: { USD: 1 } };
@@ -199,6 +200,26 @@ describe('decisions', () => {
     assert.throws(() => R.decide({ status: 'pending' }, 'approve', '', agent), refused);
   });
 
+  test('payment removal rule', () => {
+    const own = { recordedBy: 'u1', hasReceipt: false };
+    const user = { id: 'u1', role: 'agent' };
+    for (const role of ['manager', 'admin', 'developer']) assert.equal(R.canRemovePayment({ id: 'x', role }, { recordedBy: 'u1', hasReceipt: true }, false), true);
+    assert.equal(R.canRemovePayment(user, own, true), true);
+    assert.equal(R.canRemovePayment(user, own, false), false);
+    const now = 10_000_000;
+    const fresh = { ...own, createdAt: now - 14 * 60 * 1000 };
+    const old = { ...own, createdAt: now - 16 * 60 * 1000 };
+    assert.equal(R.canRemovePayment(user, fresh, false, { cancelOnly: true, now }), true);
+    assert.equal(R.canRemovePayment(user, old, false, { cancelOnly: true, now }), false);
+    assert.equal(R.canRemovePayment(user, fresh, false, { now }), false);
+    assert.equal(R.canRemovePayment(user, { ...fresh, hasReceipt: true }, false, { cancelOnly: true, now }), false);
+    assert.equal(R.canRemovePayment({ id: 'u2', role: 'agent' }, fresh, false, { cancelOnly: true, now }), false);
+    assert.equal(R.canRemovePayment(null, fresh, false, { cancelOnly: true, now }), false);
+    assert.equal(R.canRemovePayment(user, { ...own, hasReceipt: true }, true), false);
+    assert.equal(R.canRemovePayment({ id: 'u2', role: 'agent' }, own, true), false);
+    assert.equal(R.canRemovePayment(null, own, true), false);
+  });
+
   test('approve and reject results', () => {
     assert.deepEqual(R.decide({ status: 'pending' }, 'approve', '', manager), { status: 'approved', rejectReason: null });
     assert.deepEqual(R.decide({ status: 'pending' }, 'reject', '  no stock ', manager), { status: 'rejected', rejectReason: 'no stock' });
@@ -328,5 +349,95 @@ describe('dates and money helpers', () => {
     assert.equal(R.remainingBalance('1000', '250.5'), 749.5);
     assert.equal(R.round2(0.1 + 0.2), 0.3);
     assert.equal(R.round2(12.345678), 12.35);
+  });
+});
+
+describe('stage 1 rules', () => {
+  test('assertPaymentDate allows today and tomorrow, refuses later', () => {
+    R.assertPaymentDate('2026-12-01', '2026-12-01');
+    R.assertPaymentDate('2026-12-02', '2026-12-01');
+    assert.throws(() => R.assertPaymentDate('2026-12-03', '2026-12-01'), refused);
+  });
+
+  test('defaultExpert is the creator key for every role', () => {
+    assert.equal(R.defaultExpert({ role: 'agent', agentCode: 'FARNAZ', username: 'f' }), 'FARNAZ');
+    assert.equal(R.defaultExpert({ role: 'manager', username: 'mgr' }), 'mgr');
+    assert.equal(R.defaultExpert({ role: 'admin', username: 'root' }), 'root');
+    assert.equal(R.defaultExpert(null), null);
+  });
+
+  test('sheetTotals: CPT keeps freight as its own row and the total', () => {
+    const t = R.sheetTotals({ incoterm: 'CPT', freight: 1000, total: 54000, form: {} });
+    assert.equal(t.freight, 1000);
+    assert.equal(t.total, 54000);
+    assert.equal(t.subtotal, 53000);
+  });
+
+  test('sheetTotals: FOB and lump sum hide freight', () => {
+    assert.equal(R.sheetTotals({ incoterm: 'FOB', freight: 1000, total: 53000, form: {} }).freight, 0);
+    assert.equal(R.sheetTotals({ incoterm: 'CPT', freight: 1000, total: 53000, form: { lumpSum: true } }).freight, 0);
+  });
+
+  test('sheetTotals: zero or empty freight behaves like a lump sum', () => {
+    for (const freight of [0, null, undefined, -5]) {
+      const t = R.sheetTotals({ incoterm: 'CPT', freight, total: 53000, form: {} });
+      assert.equal(t.cfg.showFreight, false);
+      assert.equal(t.cfg.basis, 'CPT');
+      assert.equal(t.freight, 0);
+    }
+  });
+
+  test('sheetTotals: empty incoterm with zero freight keeps a non-empty basis', () => {
+    for (const incoterm of [null, '', undefined]) {
+      assert.ok(R.sheetTotals({ incoterm, freight: 0, total: 100, form: {} }).cfg.basis);
+    }
+  });
+
+  test('packing list number falls back to the invoice number, then the proforma number', () => {
+    const pl = D.docType('pl');
+    assert.equal(D.plNumber({ plNo: 'PL-1', ciNo: 'CI-1' }), 'PL-1');
+    assert.equal(D.plNumber({ ciNo: 'CI-1' }), 'CI-1-PL');
+    assert.equal(D.docNumber(pl, { number: 'SP-1' }, {}), 'SP-1');
+  });
+
+  test('mergeSettings: receipt is required unless explicitly switched off', () => {
+    assert.equal(R.mergeSettings({}).receiptRequired, true);
+    assert.equal(R.mergeSettings(null).receiptRequired, true);
+    assert.equal(R.mergeSettings({ receiptRequired: false }).receiptRequired, false);
+  });
+
+  test('canAmend is admin and developer only', () => {
+    assert.equal(R.canAmend({ role: 'admin' }), true);
+    assert.equal(R.canAmend({ role: 'developer' }), true);
+    assert.equal(R.canAmend({ role: 'manager' }), false);
+    assert.equal(R.canAmend({ role: 'agent' }), false);
+    assert.equal(R.canAmend(null), false);
+  });
+
+  test('diffProforma logs real changes only', () => {
+    const base = { number: 'P1', date: '2026-01-01', total: 100, form: { lumpSum: undefined, hs: '0801' }, items: [{ name: 'A', quantity: 2, price: 5 }] };
+    assert.deepEqual(R.diffProforma(base, { ...base, form: { lumpSum: false, hs: '0801' } }), []);
+    const changed = R.diffProforma(base, { ...base, total: 120, form: { hs: '801' }, items: [{ name: 'A', quantity: 3, price: 5 }, { name: 'B', quantity: 1 }] });
+    const fields = changed.map((c) => c.field);
+    assert.ok(fields.includes('total'));
+    assert.ok(fields.includes('form.hs'));
+    assert.ok(fields.includes('items.0.quantity'));
+    assert.ok(fields.includes('items.1'));
+  });
+
+  test('assertCopyAllowed follows the print page rules', () => {
+    const rec = (over) => ({ status: 'approved', cancelled: false, bols: [{ id: 'b1' }], ...over });
+    assert.doesNotThrow(() => R.assertCopyAllowed(rec({ status: 'pending' }), 'pi', ''));
+    assert.throws(() => R.assertCopyAllowed(rec({ status: 'pending' }), 'ci', 'b1'), /VALIDATION/);
+    assert.throws(() => R.assertCopyAllowed(rec({ cancelled: true }), 'pi', ''), /VALIDATION/);
+    assert.throws(() => R.assertCopyAllowed(rec(), 'ci', 'other'), /VALIDATION/);
+    assert.throws(() => R.assertCopyAllowed(rec(), 'xx', ''), /VALIDATION/);
+    for (const doc of ['ci', 'pl', 'bol']) assert.doesNotThrow(() => R.assertCopyAllowed(rec(), doc, 'b1'));
+  });
+
+  test('copyName and copy limits', () => {
+    assert.equal(D.copyName(D.docType('ci'), 'INV 1/2', 3), 'Invoice_INV_1_2_v3.pdf');
+    assert.equal(R.MAX_COPY_VERSIONS, 50);
+    assert.equal(R.MAX_COPY_BYTES, 6 * 1024 * 1024);
   });
 });

@@ -22,7 +22,7 @@ export const COMPANY_ACTIVITY_TABS = [
   { key: 'reminders', label: 'یادآوری‌ها' },
 ];
 
-export default function CompanyActivityTabs({ custKey, company, tab, reminders, onMarkReminderDone, onOpenRecord, currentUser, currentUserName, feed, onAddComment, refId, agentOptions }) {
+export default function CompanyActivityTabs({ custKey, company, tab, reminders, onMarkReminderDone, onOpenRecord, currentUser, currentUserName, feed, onAddComment, refId, agentOptions, changes }) {
   const calendar = useUiStore((u) => u.calendar);
   const [commentText, setCommentText] = useState('');
   const [editId, setEditId] = useState(null);
@@ -35,7 +35,7 @@ export default function CompanyActivityTabs({ custKey, company, tab, reminders, 
 
   const subject = refId ? 'این پیش‌فاکتور' : 'این شرکت';
   const unified = !feed && custKey ? getUnifiedFeed(custKey) : [];
-  const changelogItems = unified.filter((i) => i.type === 'change');
+  const changelogItems = changes || unified.filter((i) => i.type === 'change');
   const correspondenceItems = feed || unified.filter((i) => i.type === 'comment');
   const companyReminders = (reminders || [])
     .filter((rm) => (refId ? rm.ref === refId : rm.custKey === custKey) && !rm.done)

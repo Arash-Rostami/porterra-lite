@@ -41,8 +41,8 @@ export const findLeadByCompany = (company) => req('GET', `/api/leads/by-company?
 export const addChangeLog = (p) => req('POST', '/api/activity', { ...p, type: 'change' });
 export const addComment = (p) => req('POST', '/api/activity', { ...p, type: 'comment' });
 export const getNotifications = (withReminders) => req('GET', withReminders ? '/api/notifications?reminders=1' : '/api/notifications');
-export const getMessages =(since) => req('GET', `/api/messages?since=${since}`);
-export const sendMessage = (text) => req('POST', '/api/messages', { text });
+export const getMessages =(since, channel) => req('GET', `/api/messages?since=${since}${channel === 'documents' ? '&channel=documents' : ''}`);
+export const sendMessage = (text, ref, channel) => req('POST', '/api/messages', { text, ...(ref && { ref }), ...(channel && { channel }) });
 export const updateActivity = (id, patch) => req('PATCH', `/api/activity/${enc(id)}`, { patch });
 export const deleteActivity = (id) => req('DELETE', `/api/activity/${enc(id)}`);
 
@@ -53,7 +53,7 @@ export const deleteReminder = (id) => req('DELETE', `/api/reminders/${enc(id)}`)
 export const renameCompany = (company, rename, entry) => req('PATCH', '/api/companies', { company, rename, entry });
 export const deleteCompany = (company) => req('DELETE', '/api/companies', { company });
 export const markNotificationRead = (id) => req('POST', `/api/notifications/${enc(id)}/read`);
-export const markAllNotificationsRead = () => req('POST', '/api/notifications/all/read');
+export const markAllNotificationsRead = (scope) => req('POST', `/api/notifications/all/read${scope ? `?scope=${scope}` : ''}`);
 
 export const createProduct = (product) => req('POST', '/api/products', { product });
 export const updateProductAction = (id, patch) => req('PATCH', `/api/products/${enc(id)}`, { patch });

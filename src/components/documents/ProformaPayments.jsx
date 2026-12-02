@@ -6,10 +6,11 @@ import { toast } from '../ui/Toast.jsx';
 import { PlusIcon, TrashIcon } from '../ui/Icon.jsx';
 import { confirm } from '../../lib/confirm.js';
 import { useUiStore } from '../../lib/uiStore.js';
-import { FX_DEFAULT, canDecide, convertPayment, todayIso } from '../../lib/documents/rules.js';
+import { FX_DEFAULT, assertPaymentDate, canDecide, canRemovePayment, convertPayment, todayIso } from '../../lib/documents/rules.js';
 import { addPaymentAction, deletePaymentAction, getProformaAction, uploadAttachment, attachmentUrl } from '../../lib/documents/api.js';
 import { cleanErr, isoDisplay, money, newId } from '../../lib/documents/format.js';
 import AttachmentField from './AttachmentField.jsx';
+import { useDocSettings } from './hooks.js';
 
 const blank = (rec) => ({ date: todayIso(), amount: '', currency: rec.currency, rate: '', method: '', note: '' });
 
@@ -17,6 +18,9 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
   const calendar = useUiStore((u) => u.calendar);
   const [f, setF] = useState(() => blank(rec));
   const [receipt, setReceipt] = useState(undefined);
+  const [missing, setMissing] = useState(false);
+  const settings = useDocSettings();
+  const required = !settings || settings.receiptRequired !== false;
   const [processing, setProcessing] = useState(false);
   const [fieldKey, setFieldKey] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -38,6 +42,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
     setPay(null);
     setF(blank(rec));
     setReceipt(undefined);
+    setMissing(false);
     setFieldKey((k) => k + 1);
   }
 
@@ -45,7 +50,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
     if (fresh) onRec(fresh.proforma);
     onChanged();
     reset();
-    toast('پرداخت همراه با فیش ثبت شد');
+    toast('پرداخت ثبت شد ✓');
   }
 
   async function proceed(att) {
@@ -57,7 +62,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
       const before = await getProformaAction(rec.id).catch((e) => { readErr = e; return null; });
       if (!before) { toast(cleanErr(readErr, 'ارتباط برقرار نشد؛ دوباره تلاش کنید')); return; }
       const known = before.proforma.payments.find((p) => p.id === att.payment.id);
-      if (known && known.receipt) { finish(before); return; }
+      if (known && (known.receipt || !att.receipt)) { finish(before); return; }
       if (!known) {
         try {
           await addPaymentAction(rec.id, att.payment);
@@ -71,11 +76,13 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
           return;
         }
       }
-      try {
-        await uploadAttachment('payment', att.payment.id, 'receipt', att.receipt);
-      } catch (err) {
-        toast(`${cleanErr(err, 'بارگذاری فیش ناموفق بود')} — پرداخت ثبت شده و فیش آن هنوز بارگذاری نشده است`);
-        return;
+      if (att.receipt) {
+        try {
+          await uploadAttachment('payment', att.payment.id, 'receipt', att.receipt);
+        } catch (err) {
+          toast(`${cleanErr(err, 'بارگذاری فیش ناموفق بود')} — پرداخت ثبت شده و فیش آن هنوز بارگذاری نشده است`);
+          return;
+        }
       }
       const fresh = await getProformaAction(rec.id).catch(() => null);
       if (!fresh) { toast('ارتباط برقرار نشد؛ دوباره تلاش کنید'); return; }
@@ -91,8 +98,10 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
     if (lock.current) { toast('عملیات قبلی هنوز در حال انجام است'); return; }
     if (!(Number(f.amount) > 0)) { toast('مبلغ پرداخت را وارد کنید'); return; }
     if (!f.date) { toast('تاریخ پرداخت را وارد کنید'); return; }
+    try { assertPaymentDate(f.date); } catch (err) { toast(err.message.replace(/^VALIDATION: /, '')); return; }
     if (!f.currency) { toast('ارز پرداخت را انتخاب کنید'); return; }
-    if (!(receipt instanceof Blob) || !receipt.type.startsWith('image/')) { toast('بارگذاری تصویر فیش پرداخت الزامی است'); return; }
+    const hasReceipt = receipt instanceof Blob && receipt.type.startsWith('image/');
+    if (required && !hasReceipt) { setMissing(true); toast('لطفاً تصویر فیش را اضافه کنید'); return; }
     const att = {
       payment: {
         id: newId('PAY'),
@@ -103,7 +112,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
         method: f.method.trim(),
         note: f.note.trim(),
       },
-      receipt,
+      receipt: hasReceipt ? receipt : null,
     };
     setPay(att);
     proceed(att);
@@ -147,7 +156,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
   }
 
   async function remove(p) {
-    if (lock.current || pay) {
+    if (lock.current || pay || busy) {
       toast('عملیات قبلی هنوز در حال انجام است');
       return;
     }
@@ -165,7 +174,24 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
     }
   }
 
-  const canRemove = (p) => canDecide(user) || (!!user && p.recordedBy === user.id && !p.receipt);
+  async function attach(p, file) {
+    if (!file || lock.current || busy || pay) return;
+    setBusy(true);
+    try {
+      await uploadAttachment('payment', p.id, 'receipt', file);
+      const fresh = await getProformaAction(rec.id);
+      onRec(fresh.proforma);
+      onChanged();
+      toast('فیش پرداخت ثبت شد ✓');
+    } catch (err) {
+      toast(cleanErr(err, 'بارگذاری فیش ناموفق بود'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canAttach = (p) => canDecide(user) || p.recordedBy === user.id;
+  const canRemove = (p) => canRemovePayment(user, { recordedBy: p.recordedBy, hasReceipt: !!p.receipt, createdAt: p.createdAt }, required);
 
   return (
     <>
@@ -216,7 +242,8 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
               <label>توضیحات</label>
               <input className="crm-input" value={f.note} onChange={setInput('note')} maxLength={255} />
             </div>
-            <AttachmentField key={fieldKey} label="تصویر فیش پرداخت *" accept="image/png,image/jpeg,image/webp,image/gif" onChange={setReceipt} onBusy={setProcessing} />
+            <AttachmentField key={fieldKey} label={required ? 'تصویر فیش پرداخت *' : 'تصویر فیش پرداخت (اختیاری)'} accept="image/png,image/jpeg,image/webp,image/gif" onChange={(b) => { setReceipt(b); if (b) setMissing(false); }} onBusy={setProcessing} />
+            {missing && <div className="crm-dup-warning -show">برای ثبت پرداخت، لطفاً عکس فیش را اینجا اضافه کنید.</div>}
           </div>
           {preview != null && <div className="crm-badge-row"><span className="crm-badge" dir="ltr">معادل: {money(preview)} {rec.currency}</span></div>}
           <div className="crm-required-note">فیلدهای ستاره‌دار الزامی هستند.</div>
@@ -236,7 +263,13 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
             {p.note && <span className="crm-badge">{p.note}</span>}
             <span className="crm-badge">ثبت: {p.recordedByName || '—'}</span>
             {p.receipt && <a className="crm-badge -clickable" href={attachmentUrl(p.receipt.id)} target="_blank" rel="noreferrer">فیش پرداخت</a>}
+            {!p.receipt && required && <span className="crm-badge">بدون فیش</span>}
           </div>
+          {!p.receipt && required && live && canAttach(p) && (
+            <div className="crm-form-grid">
+              <AttachmentField label="افزودن فیش" span=" -span2" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(b) => attach(p, b)} onBusy={setProcessing} />
+            </div>
+          )}
         </div>
       ))}
       {!rec.payments.length && live && <div className="crm-empty">پرداختی ثبت نشده است</div>}

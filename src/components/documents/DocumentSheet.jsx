@@ -1,5 +1,6 @@
-import { SHIPMENT_STATUSES, calcTotals, incotermConfig, paymentClause } from '../../lib/documents/rules.js';
+import { SHIPMENT_STATUSES, paymentClause, sheetTotals } from '../../lib/documents/rules.js';
 import { attachmentUrl } from '../../lib/documents/api.js';
+import { plNumber } from '../../lib/documents/docs.js';
 
 const STATUS_EN = ['Awaiting loading', 'Loaded', 'In transit', 'Arrived at destination', 'Cleared'];
 const TITLES = { pi: 'PROFORMA INVOICE', ci: 'COMMERCIAL INVOICE', pl: 'PACKING LIST', bol: 'BILL OF LADING' };
@@ -9,6 +10,8 @@ const raw = (v) => (v == null ? '' : String(Number(v)));
 const money = (v) => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const sum = (items, key) => items.reduce((s, it) => s + (Number(it[key]) || 0), 0);
 const natId = (v) => String(v || '').trim().replace(/^(nat(ional)?\.?\s*id\s*[:-]?\s*)/i, '').replace(/^,\s*/, '').trim();
+const latin = (s) => s.replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+const gw = (v) => { const s = latin(String(v)).replace(/[,٬]/g, ''); return /^\d+(\.\d+)?$/.test(s) ? money(s) : v; };
 const rowAmount = (it) => money((Number(it.quantity) || 0) * (Number(it.price) || 0));
 
 function Header({ rec, issuer }) {
@@ -62,10 +65,7 @@ function notesOf(rec) {
 }
 
 function Proforma({ rec, issuer }) {
-  const lump = Boolean(rec.form && rec.form.lumpSum);
-  const cfg = incotermConfig(rec.incoterm, lump);
-  const freight = cfg.showFreight ? Number(rec.freight) || 0 : 0;
-  const total = Number(rec.total) || 0;
+  const { cfg, freight, total, subtotal } = sheetTotals(rec);
   const gross = sum(rec.items, 'grossWeight');
   const notes = notesOf(rec);
   const form = rec.form || {};
@@ -132,7 +132,7 @@ function Proforma({ rec, issuer }) {
             <td className="-label">Packages</td>
             <td className="-nw">{form.packages}</td>
             <td className="-label">Total G.W</td>
-            <td>{form.totalGw || (gross > 0 ? fmt(gross, 3) : '')}</td>
+            <td>{form.totalGw ? gw(form.totalGw) : (gross > 0 ? money(gross) : '')}</td>
           </tr>
           <tr>
             <td className="-label">Description of Goods</td>
@@ -171,7 +171,7 @@ function Proforma({ rec, issuer }) {
         </tbody>
       </table>
       <div className="doc-sheet-totals">
-        <div><span>Subtotal ({cfg.basis})</span><span>{money(total - freight)}</span></div>
+        <div><span>Subtotal ({cfg.basis})</span><span>{money(subtotal)}</span></div>
         {cfg.showFreight && <div><span>Freight</span><span>{money(freight)}</span></div>}
         <div><span>{cfg.totalLabel} ({rec.currency})</span><span>{money(total)}</span></div>
       </div>
@@ -183,7 +183,7 @@ function Proforma({ rec, issuer }) {
 }
 
 function Invoice({ rec, issuer, bol, today }) {
-  const totals = calcTotals(rec.items, rec.incoterm, 0, false);
+  const { cfg, freight, total, subtotal } = sheetTotals(rec);
   return (
     <>
       <div className="doc-sheet-hdr">
@@ -210,7 +210,11 @@ function Invoice({ rec, issuer, bol, today }) {
           ))}
         </tbody>
       </table>
-      <div className="doc-sheet-totals"><div><span>TOTAL {rec.currency}</span><span>{money(totals.subtotal)}</span></div></div>
+      <div className="doc-sheet-totals">
+        {freight > 0 && <div><span>Subtotal ({cfg.basis})</span><span>{money(subtotal)}</span></div>}
+        {freight > 0 && <div><span>Freight</span><span>{money(freight)}</span></div>}
+        <div><span>TOTAL {rec.currency}</span><span>{money(total)}</span></div>
+      </div>
       <Footer issuer={issuer} meta={null} />
     </>
   );
@@ -227,7 +231,7 @@ function Packing({ rec, issuer, bol, today }) {
           {rec.consigneeAddress}
         </div>
         <div className="doc-sheet-meta">
-          <b>PL No.:</b> {bol.plNo}<br />
+          <b>PL No.:</b> {plNumber(bol)}<br />
           <b>Invoice No.:</b> {bol.ciNo}<br />
           <b>Date:</b> {bol.plDate || bol.ciDate || today}<br />
           <b>HS Code:</b> {hs}
@@ -235,20 +239,21 @@ function Packing({ rec, issuer, bol, today }) {
       </div>
       <table className="doc-sheet-goods">
         <thead>
-          <tr><th>No.</th><th>Unit</th><th>Description Of Goods</th><th>Net Weight KG</th><th>Gross Weight KG</th></tr>
+          <tr><th>No.</th><th>Quantity</th><th>Unit</th><th>Description Of Goods</th><th>Net Weight KG</th><th>Gross Weight KG</th></tr>
         </thead>
         <tbody>
           {rec.items.map((it, i) => (
             <tr key={it.id}>
               <td>{i + 1}</td>
-              <td>{`${raw(it.quantity)} ${it.unit || ''}`.trim()}</td>
+              <td>{raw(it.quantity)}</td>
+              <td>{it.unit}</td>
               <td className="-left">{it.name}</td>
               <td>{raw(it.netWeight)}</td>
               <td>{raw(it.grossWeight)}</td>
             </tr>
           ))}
           <tr className="-total">
-            <td colSpan={3}>TOTAL</td>
+            <td colSpan={4}>TOTAL</td>
             <td>{fmt(sum(rec.items, 'netWeight'), 3)}</td>
             <td>{fmt(sum(rec.items, 'grossWeight'), 3)}</td>
           </tr>
@@ -282,7 +287,7 @@ function Lading({ rec, issuer, bol }) {
             <td className="-label">Invoice No.</td>
             <td>{bol.ciNo}</td>
             <td className="-label">PL No.</td>
-            <td>{bol.plNo}</td>
+            <td>{plNumber(bol)}</td>
           </tr>
           <tr>
             <td className="-label">Transport Mode</td>

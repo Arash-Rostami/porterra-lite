@@ -1,4 +1,5 @@
 import { FA_MONTHS, JALALI_MONTHS, gregorianToJalali } from '../calendar.js';
+import Utils from '../utils.js';
 import { AGE_BUCKETS, todayIso } from './rules.js';
 import { money } from './format.js';
 
@@ -40,7 +41,37 @@ export function kpiItems({ totals: t, paid30 }, { decider = false, dueReminders 
   ];
 }
 
-const EVENT_TITLES = {
+export const NO_REMINDERS = [];
+
+export const myUrgentParams = (expertKey) => ({ view: 'rows', urgent: '1', expert: expertKey, size: 200, sort: 'odDays', dir: 'desc' });
+
+export function dueReminders(reminders, user, today) {
+  const code = user && user.agentCode;
+  if (!code) return NO_REMINDERS;
+  return (reminders || NO_REMINDERS).filter((r) => !r.done && r.ref && r.forAgent === code && r.dueDate && r.dueDate <= today);
+}
+
+export const count = (n) => (n || 0).toLocaleString('en-US');
+
+export function myKpiItems({ totals: t = {} } = {}, { tasks = 0 } = {}) {
+  return [
+    { key: 'tasks', label: 'کارهای امروز', value: tasks, cls: '-amber' },
+    { key: 'mine', label: 'پرونده‌های من', value: t.n || 0, sub: `${count(t.pending)} در انتظار تأیید` },
+    { key: 'usdRem', label: 'مانده (USD)', value: Math.round(t.usdRem || 0), cls: '-amber' },
+    { key: 'usdOverdue', label: 'معوق (USD)', value: Math.round(t.usdOverdue || 0), cls: '-amber', sub: `${count(t.overdue)} پیش‌فاکتور معوق` },
+  ];
+}
+
+const STATUS_CARDS = [
+  { key: 'approved', label: 'تأیید شده', cls: '-teal' },
+  { key: 'pending', label: 'در انتظار تأیید', cls: '-amber' },
+  { key: 'rejected', label: 'رد شده' },
+  { key: 'cancelled', label: 'لغو شده' },
+];
+
+export const statusKpiItems = (t = {}) => STATUS_CARDS.map((c) => ({ ...c, value: t[c.key] || 0, target: `/documents/proformas?status=${c.key}` }));
+
+export const EVENT_TITLES = {
   pi: 'صدور پیش‌فاکتور',
   arrival: 'رسیدن پیش‌فاکتور',
   shipment: 'بارگیری',
@@ -50,6 +81,45 @@ const EVENT_TITLES = {
   dueBal: 'سررسید مانده',
 };
 const EVENT_TONES = { pi: '-none', arrival: '-success', shipment: '-progress', bolArrival: '-success', received: '-success' };
+
+export function pickEvents(rows, kinds, q) {
+  const tokens = Utils.normText(q || '').split(' ').filter(Boolean);
+  return (rows || []).filter((e) => {
+    if (kinds && !kinds.includes(e.kind)) return false;
+    if (!tokens.length) return true;
+    const hay = Utils.normText(`${e.buyer || ''} ${e.number || ''} ${e.label || ''}`);
+    return tokens.every((t) => hay.includes(t));
+  });
+}
+
+export function sumByCurrency(rows) {
+  const by = new Map();
+  for (const { amount, currency } of rows || []) {
+    if (amount == null) continue;
+    const s = by.get(currency) || { currency, amount: 0, n: 0 };
+    s.amount += Number(amount);
+    s.n += 1;
+    by.set(currency, s);
+  }
+  return [...by.values()];
+}
+
+export function monthTotals(days, calendar) {
+  const jalali = calendar === 'jalali';
+  const names = jalali ? JALALI_MONTHS : FA_MONTHS;
+  const acc = new Map();
+  for (const d of days || []) {
+    const [y, m] = monthOf(d.k, jalali);
+    const key = `${y}-${String(m).padStart(2, '0')}`;
+    const s = acc.get(key) || { key, label: `${names[m - 1]} ${y}`, n: 0, usdTotal: 0, usdPaid: 0, usdRem: 0 };
+    s.n += d.n || 0;
+    s.usdTotal += d.usdTotal || 0;
+    s.usdPaid += d.usdPaid || 0;
+    s.usdRem += d.usdRem || 0;
+    acc.set(key, s);
+  }
+  return [...acc.values()].sort((a, b) => (a.key < b.key ? 1 : -1));
+}
 
 export const eventsOf = (rows, today = todayIso()) => rows.map((e, i) => ({
   id: `${e.kind}:${e.proformaId}:${e.date}:${i}`,

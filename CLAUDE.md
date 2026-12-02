@@ -57,7 +57,7 @@ Three invariants that override any "looks about right" instinct:
 | `db/README.md` + `db/schema.sql` | Full current-state DB schema, Docker Compose bootstrap, first-user creation, and the categories/`category_id` migration history. |
 | `db/production-documents.sql`, `db/production-documents-rollback.sql` | The one-submission production upgrade (pre-checks, guarded ALTERs, verification) for a database that already holds CRM data; its destructive rollback. A fresh database uses `schema.sql` only. |
 | `scripts/create-user.mjs` | Creates a login on a fresh database (`npm run db:create-user`). |
-| `tests/` | `npm test` (`node:test`): documents rules, file storage and palettes (always) and SQL parity (only with `DOCS_DB_TEST=1`). |
+| `tests/` | `npm test` (`node:test`): documents rules, file storage, palettes, the assistant parser/pins (`documents-assistant`), stats helpers (`documents-stats`) and the CSV guard (`excel-csv`) (always) and SQL parity (only with `DOCS_DB_TEST=1`). |
 | `SERVER_CONFIG.md` | Production deployment (Chabokan) — separate from local/dev DB; Documents deployment steps; the permanent `uploads` path (Documents files live on disk there, not in the DB dump). |
 | `src/lib/CLAUDE.md` | Every business-logic file, one section each — the authoritative "what does this function do and why" reference. |
 | `src/lib/documents/` | Documents workspace logic (rules, SQL, client API, print/PDF, map, tariff) — its `documents/` section in `src/lib/CLAUDE.md`. |

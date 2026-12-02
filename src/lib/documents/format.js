@@ -19,10 +19,14 @@ const FIELD_FA = {
   countryDestination: 'کشور مقصد', partialShipment: 'حمل جزئی', relevantLocation: 'محل تحویل مربوطه', portLoading: 'بندر / فرودگاه بارگیری', portDischarge: 'بندر / فرودگاه تخلیه',
   finalDelivery: 'محل نهایی تحویل', packages: 'نوع و تعداد بسته‌بندی', totalGw: 'مجموع وزن ناخالص', deliveryTime: 'زمان تحویل', bankInclude: 'نمایش اطلاعات بانکی',
   placeIssue: 'محل صدور', dateIssue: 'تاریخ صدور', signatory: 'نام امضاکننده',
-  notes: 'توضیحات', termsPayment: 'شرایط پرداخت', short: 'نام کوتاه', bank: 'متن اطلاعات بانکی', id: 'شناسه', size: 'تعداد در صفحه', page: 'صفحه',
+  total: 'مبلغ کل', contract: 'قرارداد', shipment: 'محموله', notes: 'توضیحات', termsPayment: 'شرایط پرداخت', short: 'نام کوتاه', bank: 'متن اطلاعات بانکی', id: 'شناسه', size: 'تعداد در صفحه', page: 'صفحه',
 };
 
-const fieldLabel = (path) => path.split('.').map((p) => (/^\d+$/.test(p) ? `ردیف ${Number(p) + 1}` : FIELD_FA[p] || p)).join(' — ');
+export const fieldLabel = (path) => path.split('.').map((p) => (/^\d+$/.test(p) ? `ردیف ${Number(p) + 1}` : FIELD_FA[p] || p)).join(' — ');
+
+const changeValue = (v) => (v === true ? 'بله' : v === false ? 'خیر' : v === '' || v == null ? '—' : /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split('-').reverse().join('.') : String(v));
+
+export const changeText = (c) => `${fieldLabel(c.field)}: از «${changeValue(c.from)}» به «${changeValue(c.to)}»`;
 
 export function cleanErr(err, fallback) {
   const m = err && err.message ? err.message : '';
