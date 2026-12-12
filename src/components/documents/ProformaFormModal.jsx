@@ -1,16 +1,20 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Modal from '../ui/Modal.jsx';
 import Dropdown from '../ui/Dropdown.jsx';
 import DateField from '../ui/DateField.jsx';
 import CompanySuggest from '../ui/CompanySuggest.jsx';
 import { toast } from '../ui/Toast.jsx';
 import { confirm } from '../../lib/confirm.js';
-import { CheckIcon, DownloadIcon, PlusIcon, TrashIcon, XCircleIcon, XIcon } from '../ui/Icon.jsx';
+import Link from 'next/link';
+import { CheckIcon, DocumentIcon, DownloadIcon, LinkIcon, PlusIcon, TrashIcon, XCircleIcon, XIcon } from '../ui/Icon.jsx';
 import { markReminderDone, useStore } from '../../lib/store.js';
 import CompanyActivityTabs from '../customer/CompanyActivityTabs.jsx';
 import Utils from '../../lib/utils.js';
-import { INCOTERMS, FX_DEFAULT, DEFAULT_NOTES, DEFAULT_TERMS_PAYMENT, PRINT_FORM_KEYS, calcTotals, canAmend, canDecide, defaultExpert, expertOf, incotermConfig, syncPaymentLine, todayIso } from '../../lib/documents/rules.js';
+import { filesOf } from '../../lib/documents/docs.js';
+import { useUiStore } from '../../lib/uiStore.js';
+import { INCOTERMS, FX_DEFAULT, DEFAULT_NOTES, DEFAULT_TERMS_PAYMENT, PRINT_FORM_KEYS, calcTotals, canAmend, canDecide, defaultExpert, defaultSchedule, expertOf, incotermConfig, payStateOf, shipOf, stripOf, syncPaymentLine, todayIso } from '../../lib/documents/rules.js';
 import {
   getProformaAction,
   createProformaAction,
@@ -22,17 +26,23 @@ import {
   loadDocSettings,
   listCommentsAction,
   addCommentAction,
+  listProductsAction,
+  createProductAction,
 } from '../../lib/documents/api.js';
-import { changeText, cleanErr, expertName, incotermOptions, money, newId, statusBadge, transportOptionsOf, STAGE_BADGES } from '../../lib/documents/format.js';
+import { changeText, cleanErr, expertName, incotermOptions, money, newId, payBadge, shipBadge, statusBadge, transportOptionsOf, STAGE_BADGES } from '../../lib/documents/format.js';
 import AttachmentField from './AttachmentField.jsx';
+import StageStrip from './StageStrip.jsx';
 import ProformaPayments from './ProformaPayments.jsx';
 import ProformaBols from './ProformaBols.jsx';
+import NumField from './NumField.jsx';
+import { withLock } from './DocumentFiles.jsx';
 import DocumentPicker from './DocumentPicker.jsx';
-import { findConsignees, findProducts, useSearchHits } from './hooks.js';
+import { ScheduleEditor, fromApi, toApi } from './PaymentSchedule.jsx';
+import { findConsignees, findProducts, useDocSettings, useSearchHits } from './hooks.js';
 
 const CURRENCIES = Object.keys(FX_DEFAULT);
 const INCOTERM_OPTS = incotermOptions(Object.keys(INCOTERMS));
-const BLANK_CONSIGNEE = { id: null, name: '', nationalId: '', address: '', postal: '', email: '' };
+const BLANK_CONSIGNEE = { id: null, name: '', nationalId: '', commercialCode: '', address: '', postal: '', phone: '', email: '' };
 const str = (v) => (v == null ? '' : String(v));
 const scale = (v, d) => Number((Number(v) || 0).toFixed(d));
 
@@ -68,7 +78,7 @@ function initForm(rec, user, experts, issuers) {
 }
 
 const initConsignee = (rec) => (rec
-  ? { id: rec.consigneeId, name: str(rec.consigneeName), nationalId: str(rec.consigneeNationalId), address: str(rec.consigneeAddress), postal: str(rec.consigneePostal), email: str(rec.consigneeEmail) }
+  ? { id: rec.consigneeId, name: str(rec.consigneeName), nationalId: str(rec.consigneeNationalId), commercialCode: str(rec.consigneeCommercialCode), address: str(rec.consigneeAddress), postal: str(rec.consigneePostal), phone: str(rec.consigneePhone), email: str(rec.consigneeEmail) }
   : BLANK_CONSIGNEE);
 
 const initItems = (rec) => (rec && rec.items.length
@@ -78,7 +88,9 @@ const initItems = (rec) => (rec && rec.items.length
   }))
   : [blankItem()]);
 
-function ReasonModal({ title, label, confirmText, Icon, onSubmit, onClose }) {
+const ProformaDocuments = dynamic(() => import('./ProformaDocuments.jsx'), { ssr: false });
+
+export function ReasonModal({ title, label, confirmText, Icon, onSubmit, onClose }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -113,6 +125,23 @@ function ReasonModal({ title, label, confirmText, Icon, onSubmit, onClose }) {
   );
 }
 
+async function offerNewProducts(items, saved = []) {
+  const skip = new Set(saved.map((it) => Utils.normSpace(it.name).toLowerCase()));
+  const unique = [...new Map(items.map((it) => [Utils.normSpace(it.name).toLowerCase(), it])).values()].filter((it) => !skip.has(Utils.normSpace(it.name).toLowerCase()));
+  const known = await Promise.all(unique.map((it) => listProductsAction({ exact: Utils.normSpace(it.name), size: 1 })));
+  for (const [i, it] of unique.entries()) {
+    if (known[i].total) continue;
+    const name = Utils.normSpace(it.name);
+    if (!(await confirm({ title: `محصول جدید «${name}»`, message: 'به محصولات اضافه شود؟', confirmText: 'افزودن', tone: 'primary' }))) continue;
+    try {
+      await createProductAction({ id: newId('PRD'), name, unit: it.unit, hs: it.hs, manufacturer: it.manufacturer, origin: it.origin });
+      toast('محصول جدید ثبت شد');
+    } catch (err) {
+      if (!String(err?.message).includes('قبلاً')) toast(cleanErr(err, 'افزودن محصول ناموفق بود'));
+    }
+  }
+}
+
 function ItemBlock({ item, index, ro, canRemove, onChange, onRemove }) {
   const [typing, setTyping] = useState(false);
   const hits = useSearchHits(findProducts, item.name, typing);
@@ -121,7 +150,14 @@ function ItemBlock({ item, index, ro, canRemove, onChange, onRemove }) {
   function pick(name) {
     const p = hits.find((h) => Utils.normSpace(h.name) === name);
     setTyping(false);
-    onChange({ ...item, name, unit: p ? p.unit || '' : item.unit, hs: p ? p.hs || '' : item.hs });
+    onChange({
+      ...item,
+      name,
+      unit: p ? p.unit || '' : item.unit,
+      hs: p ? p.hs || '' : item.hs,
+      manufacturer: p ? p.manufacturer || item.manufacturer : item.manufacturer,
+      origin: p ? p.origin || item.origin : item.origin,
+    });
   }
 
   return (
@@ -150,10 +186,10 @@ function ItemBlock({ item, index, ro, canRemove, onChange, onRemove }) {
         <div className="crm-field"><label>تولیدکننده</label><input className="crm-input" dir="ltr" value={item.manufacturer} onChange={set('manufacturer')} maxLength={150} disabled={ro} /></div>
         <div className="crm-field"><label>مبدا</label><input className="crm-input" dir="ltr" value={item.origin} onChange={set('origin')} maxLength={64} disabled={ro} /></div>
         <div className="crm-field"><label>کد HS</label><input className="crm-input crm-mono" dir="ltr" value={item.hs} onChange={set('hs')} maxLength={16} disabled={ro} /></div>
-        <div className="crm-field"><label>مقدار</label><input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={item.quantity} onChange={set('quantity')} disabled={ro} /></div>
-        <div className="crm-field"><label>قیمت واحد</label><input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={item.price} onChange={set('price')} disabled={ro} /></div>
-        <div className="crm-field"><label>وزن خالص</label><input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={item.netWeight} onChange={set('netWeight')} disabled={ro} /></div>
-        <div className="crm-field"><label>وزن ناخالص</label><input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={item.grossWeight} onChange={set('grossWeight')} disabled={ro} /></div>
+        <div className="crm-field"><label>مقدار</label><NumField value={item.quantity} onChange={set('quantity')} disabled={ro} /></div>
+        <div className="crm-field"><label>قیمت واحد</label><NumField value={item.price} onChange={set('price')} disabled={ro} /></div>
+        <div className="crm-field"><label>وزن خالص</label><NumField value={item.netWeight} onChange={set('netWeight')} disabled={ro} /></div>
+        <div className="crm-field"><label>وزن ناخالص</label><NumField value={item.grossWeight} onChange={set('grossWeight')} disabled={ro} /></div>
         <div className="crm-field"><label>مبلغ ردیف</label><input className="crm-input crm-mono" dir="ltr" readOnly value={money(scale(item.quantity, 3) * scale(item.price, 4))} /></div>
       </div>
     </div>
@@ -165,6 +201,7 @@ const mergeFeed = (list, more) => [...new Map([...(list || []), ...more].map((c)
 function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: close, initialTab }) {
   const user = useStore((s) => s.currentUser);
   const reminders = useStore((s) => s.reminders);
+  const calendar = useUiStore((u) => u.calendar);
   const [currencies, setCurrencies] = useState(CURRENCIES);
   const [extraModes, setExtraModes] = useState([]);
   const [feed, setFeed] = useState(null);
@@ -173,18 +210,10 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
   const [feedFailed, setFeedFailed] = useState(false);
   const [feedTry, setFeedTry] = useState(0);
   const [pay, setPay] = useState(null);
+  const [sched, setSched] = useState(() => fromApi(rec?.paymentSchedule));
+  const [schedOpen, setSchedOpen] = useState(false);
+  const docSettings = useDocSettings();
   const lock = useRef(false);
-  const onClose = async () => {
-    if (lock.current) {
-      toast('عملیاتی در جریان است؛ کمی صبر کنید');
-      return;
-    }
-    if (pay) {
-      const ok = await confirm({ title: 'خروج با پرداخت نیمه‌کاره', message: 'ثبت یک پرداخت کامل نشده است. از این پنجره خارج می‌شوید؟', confirmText: 'خروج', tone: 'primary' });
-      if (!ok) return;
-    }
-    close();
-  };
   const [f, setF] = useState(() => initForm(rec, user, experts, issuers));
   const [consignee, setConsignee] = useState(() => initConsignee(rec));
   const [items, setItems] = useState(() => initItems(rec));
@@ -196,6 +225,29 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
   const [typingConsignee, setTypingConsignee] = useState(false);
   const [newProformaId] = useState(() => newId('PRF'));
   const consigneeHits = useSearchHits(findConsignees, consignee.name, typingConsignee);
+  const [base, setBase] = useState(() => JSON.stringify([f, consignee, items, sched]));
+  const [stale, setStale] = useState(false);
+  const dirty = JSON.stringify([f, consignee, items, sched]) !== base;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const onClose = async () => {
+    if (lock.current) {
+      toast('عملیاتی در جریان است؛ کمی صبر کنید');
+      return;
+    }
+    if (pay) {
+      const ok = await confirm({ title: 'خروج با پرداخت نیمه‌کاره', message: 'ثبت یک پرداخت کامل نشده است. از این پنجره خارج می‌شوید؟', confirmText: 'خروج', tone: 'primary' });
+      if (!ok) return;
+    }
+    if (dirty && !(await confirm({ title: 'تغییرات ذخیره‌نشده', message: 'تغییرات ذخیره‌نشده از بین می‌رود. بستن؟', confirmText: 'بستن', tone: 'warn' }))) return;
+    close();
+  };
 
   const amend = !!rec && rec.status === 'approved' && !rec.cancelled && canAmend(user);
   const ro = !!rec && ((rec.status === 'approved' && !amend) || !!rec.cancelled);
@@ -286,7 +338,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
   function pickConsignee(name) {
     const c = consigneeHits.find((h) => Utils.normSpace(h.name) === name);
     setTypingConsignee(false);
-    setConsignee(c ? { id: c.id, name: c.name, nationalId: str(c.nationalId), address: str(c.address), postal: str(c.postal), email: str(c.email) } : (s) => ({ ...s, name }));
+    setConsignee(c ? { id: c.id, name: c.name, nationalId: str(c.nationalId), commercialCode: str(c.commercialCode), address: str(c.address), postal: str(c.postal), phone: str(c.phone), email: str(c.email) } : (s) => ({ ...s, name }));
   }
 
   function validate() {
@@ -300,6 +352,13 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
     if (orphan) { toast('نام کالا در همه ردیف‌ها الزامی است'); setTab('items'); return null; }
     if (!rows.length && !(amend && rec.items.length === 0)) { toast('حداقل یک کالا وارد کنید'); setTab('items'); return null; }
     if (rows.length > 200) { toast('تعداد کالاها نباید بیشتر از ۲۰۰ باشد'); setTab('items'); return null; }
+    const bad = (v) => v !== '' && Number.isNaN(Number(v));
+    const NUM_LABELS = [['quantity', 'مقدار'], ['price', 'قیمت واحد'], ['netWeight', 'وزن خالص'], ['grossWeight', 'وزن ناخالص']];
+    for (const [n, it] of rows.entries()) {
+      const hit = NUM_LABELS.find(([k]) => bad(it[k]));
+      if (hit) { toast(`مقدار ${hit[1]} ردیف ${(n + 1).toLocaleString('en-US')} نامعتبر است`); setTab('items'); return null; }
+    }
+    if (cfg.showFreight && bad(f.freight)) { toast('مقدار هزینه حمل نامعتبر است'); return null; }
     const adv = f.advancePct === '' ? null : Number(f.advancePct);
     if (adv !== null && (!Number.isInteger(adv) || adv < 0 || adv > 100)) { toast('درصد پیش‌پرداخت باید عددی صحیح بین ۰ تا ۱۰۰ باشد'); return null; }
     return {
@@ -321,18 +380,31 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       expert: f.expert,
       form: { ...((rec && rec.form) || {}), notes: f.notes, termsPayment: f.termsPayment.trim(), bankInclude: f.bankInclude, ...Object.fromEntries(TERM_KEYS.map((k) => [k, f[k].trim()])) },
       items: rows.map(({ key, ...it }) => ({ ...it, quantity: scale(it.quantity, 3), price: scale(it.price, 4) })),
+      ...(sched.length && rec?.status !== 'approved' ? { paymentSchedule: toApi(sched) } : {}),
     };
   }
 
-  async function reloadIfStale(err) {
-    if (!err || !String(err.message).includes('تغییر کرده')) return;
+  function reloadIfStale(err) {
+    if (err && String(err.message).includes('تغییر کرده')) setStale(true);
+  }
+
+  async function reloadLatest() {
     try {
       const res = await getProformaAction(rec.id);
+      const nf = initForm(res.proforma, user, experts, issuers);
+      const nc = initConsignee(res.proforma);
+      const ni = initItems(res.proforma);
+      const ns = fromApi(res.proforma.paymentSchedule);
       onRec(res.proforma);
-      setF(initForm(res.proforma, user, experts, issuers));
-      setConsignee(initConsignee(res.proforma));
-      setItems(initItems(res.proforma));
-    } catch {}
+      setF(nf);
+      setConsignee(nc);
+      setItems(ni);
+      setSched(ns);
+      setBase(JSON.stringify([nf, nc, ni, ns]));
+      setStale(false);
+    } catch (err) {
+      toast(cleanErr(err, 'بارگذاری نسخه جدید ناموفق بود'));
+    }
   }
 
   async function submit() {
@@ -349,8 +421,9 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       if (rec) await updateProformaAction(rec.id, { ...body, expectedUpdatedAt: rec.updatedAt });
       else await createProformaAction({ id: newProformaId, ...body, expert: f.expert || undefined });
       toast(rec ? 'پیش‌فاکتور به‌روز شد' : 'پیش‌فاکتور جدید ثبت شد');
+      if (!ro) await offerNewProducts(body.items, rec?.items).catch(() => toast('افزودن محصولات جدید به فهرست انجام نشد'));
       onChanged();
-      onClose();
+      close();
     } catch (err) {
       toast(cleanErr(err, 'ذخیره ناموفق بود'));
       await reloadIfStale(err);
@@ -359,7 +432,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
   }
 
   async function approve() {
-    const ok = await confirm({ title: 'تأیید پیش‌فاکتور', message: 'تغییرات ذخیره‌نشده این فرم اعمال نمی‌شود و پس از تأیید، ویرایش پیش‌فاکتور فقط توسط مدیر ممکن است و در تاریخچه ثبت می‌شود. تأیید شود؟', confirmText: 'تأیید', tone: 'primary' });
+    const ok = await confirm({ title: 'تأیید پیش‌فاکتور', message: 'تغییرات ذخیره‌نشده این فرم اعمال نمی‌شود و پس از تأیید، اقلام و قیمت‌ها قفل می‌شوند و فقط مدیر سیستم می‌تواند آن‌ها را ویرایش کند؛ کارشناس همچنان می‌تواند کارشناس مسئول، سررسیدها، شرایط و حمل و برنامه پرداخت را تغییر دهد و تغییرات در تاریخچه ثبت می‌شود. تأیید شود؟', confirmText: 'تأیید', tone: 'primary' });
     if (ok) decide('approve');
   }
 
@@ -370,9 +443,13 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       const res = await decideProformaAction(rec.id, action, text, rec.updatedAt);
       onRec(res.proforma);
       if (action === 'approve') {
-        setF(initForm(res.proforma, user, experts, issuers));
-        setConsignee(initConsignee(res.proforma));
-        setItems(initItems(res.proforma));
+        const nf = initForm(res.proforma, user, experts, issuers);
+        const nc = initConsignee(res.proforma);
+        const ni = initItems(res.proforma);
+        setF(nf);
+        setConsignee(nc);
+        setItems(ni);
+        setBase(JSON.stringify([nf, nc, ni, sched]));
       }
       onChanged();
       setReason(null);
@@ -398,35 +475,18 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
     }
     toast('پیش‌فاکتور حذف شد');
     onChanged();
-    onClose();
+    close();
   }
 
   async function changeApproved(file) {
     if (file === undefined) return;
-    if (lock.current) {
-      toast('عملیات قبلی هنوز در حال انجام است');
-      setFieldKey((k) => k + 1);
-      return;
-    }
-    if (file === null && !(await confirm({ title: 'حذف تصویر', message: 'این تصویر برای همیشه حذف شود؟', confirmText: 'حذف' }))) {
-      setFieldKey((k) => k + 1);
-      return;
-    }
-    if (lock.current) {
-      toast('عملیات قبلی هنوز در حال انجام است');
-      setFieldKey((k) => k + 1);
-      return;
-    }
-    lock.current = true;
-    try {
-      if (file instanceof Blob) await uploadAttachment('proforma', rec.id, 'approved', file);
-      else if (rec.approvedImage) await deleteAttachmentAction(rec.approvedImage.id);
-      onRec((await getProformaAction(rec.id)).proforma);
-      onChanged();
-    } catch (err) {
-      toast(cleanErr(err, 'ذخیره تصویر ناموفق بود'));
-    } finally {
-      lock.current = false;
+    if (file !== null || lock.current || (await confirm({ title: 'حذف تصویر', message: 'این تصویر برای همیشه حذف شود؟', confirmText: 'حذف' }))) {
+      await withLock(lock, async () => {
+        if (file instanceof Blob) await uploadAttachment('proforma', rec.id, 'approved', file);
+        else if (rec.approvedImage) await deleteAttachmentAction(rec.approvedImage.id);
+        onRec((await getProformaAction(rec.id)).proforma);
+        onChanged();
+      }, 'ذخیره تصویر ناموفق بود');
     }
     setFieldKey((k) => k + 1);
   }
@@ -445,7 +505,9 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       await updateProformaAction(rec.id, { expert: f.expert, arrival: f.arrival, balanceDue: f.balanceDue, expectedUpdatedAt: rec.updatedAt });
       const next = (await getProformaAction(rec.id)).proforma;
       onRec(next);
-      setF((x) => ({ ...x, expert: str(next.expert), arrival: str(next.arrival), balanceDue: str(next.balanceDue) }));
+      const nf = { ...f, expert: str(next.expert), arrival: str(next.arrival), balanceDue: str(next.balanceDue) };
+      setF(nf);
+      setBase(JSON.stringify([nf, consignee, items, sched]));
       onChanged();
       setFeedLoaded(false);
       toast('کارشناس و سررسیدها ذخیره شد');
@@ -473,9 +535,13 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
 
   const status = rec ? statusBadge(rec) : null;
   const stage = rec ? STAGE_BADGES[rec.stage] : null;
+  const payB = rec ? payBadge(rec) : null;
+  const shipB = rec ? shipBadge(rec) : null;
+  const payDates = rec ? rec.payments.map((p) => p.date).filter(Boolean).sort() : [];
+  const strip = rec ? stripOf({ ...rec, firstPay: payDates[0] || null, lastPay: payDates[payDates.length - 1] || null }, payStateOf(rec), shipOf(rec)) : null;
   const canApprove = !!rec && rec.status !== 'approved' && !rec.cancelled && canDecide(user);
   const canDelete = !!rec && (rec.status !== 'approved' || canDecide(user));
-  const tabs = [['main', 'مشخصات'], ['items', 'اقلام'], ['terms', 'شرایط و حمل'], ...(rec ? [['payments', `پرداخت‌ها (${rec.payments.length.toLocaleString('en-US')})`], ['bols', `بارنامه‌ها (${rec.bols.length.toLocaleString('en-US')})`], ['comments', 'مکاتبات'], ['reminders', 'یادآوری‌ها'], ...(rec.status === 'approved' ? [['history', 'تاریخچه تغییرات']] : [])] : [])];
+  const tabs = [['main', 'مشخصات'], ['items', 'اقلام'], ['terms', 'شرایط و حمل'], ...(rec ? [['payments', `پرداخت‌ها (${rec.payments.length.toLocaleString('en-US')})`], ['bols', `بارنامه‌ها (${rec.bols.length.toLocaleString('en-US')})`], ...(rec.status === 'approved' ? [['files', `اسناد (${filesOf(rec).length.toLocaleString('en-US')})`]] : []), ...(rec.status === 'approved' ? [['history', 'تاریخچه تغییرات']] : []), ['comments', 'مکاتبات'], ['reminders', 'یادآوری‌ها']] : [])];
 
   return (
     <>
@@ -485,18 +551,37 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       title={!rec ? 'افزودن پیش‌فاکتور جدید' : ro ? 'مشاهده پیش‌فاکتور' : 'ویرایش پیش‌فاکتور'}
       width="5xl"
       actions={<>
-        {!ro && <button type="button" className="crm-btn-primary" onClick={submit} disabled={busy}>{rec ? <CheckIcon /> : <PlusIcon />}{rec ? 'ذخیره تغییرات' : 'ثبت پیش‌فاکتور'}</button>}
+        {!ro && <button type="button" className="crm-btn-primary" onClick={submit} disabled={busy || stale}>{rec ? <CheckIcon /> : <PlusIcon />}{rec ? 'ذخیره تغییرات' : 'ثبت پیش‌فاکتور'}</button>}
         <button type="button" className="crm-btn-ghost" onClick={onClose}><XCircleIcon />{ro ? 'بستن' : 'انصراف'}</button>
       </>}
     >
+      {stale && (
+        <div className="crm-dup-warning -show" role="alert">
+          پرونده توسط کاربر دیگری تغییر کرده است — ویرایش‌های شما حفظ شده؛ برای دیدن نسخه جدید دکمه «بارگذاری نسخه جدید» را بزنید.
+          <button type="button" className="crm-btn-ghost" onClick={reloadLatest}>بارگذاری نسخه جدید</button>
+        </div>
+      )}
+      {rec && (
+        <div className="crm-sum-bar">
+          <b className="crm-mono" dir="ltr">{rec.number}</b>
+          <span className="-hide-sm">{rec.buyer || rec.consigneeName}</span>
+          <span className="crm-mono" dir="ltr">{money(rec.total)} {rec.currency}</span>
+          {payB && <span className={`crm-status-badge ${payB.className}`}>{payB.text}</span>}
+          {shipB && <span className={`crm-status-badge ${shipB.className}`}>{shipB.text}</span>}
+          <span className="-hide-sm"><StageStrip strip={strip} calendar={calendar} /></span>
+          <button type="button" className="crm-btn-ghost -hide-sm" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/documents/proformas/${encodeURIComponent(rec?.id)}`).then(() => toast('پیوند پرونده کپی شد — در پیام‌رسان یا هرجا بچسبانید'), () => toast('کپی ناموفق بود'))}><LinkIcon />کپی پیوند</button>
+          {!dirty && !pay && rec?.buyer && <Link className="crm-btn-ghost -hide-sm" href={`/documents/customers?q=${encodeURIComponent(rec.buyer)}`}><DocumentIcon />صورت‌حساب مشتری</Link>}
+        </div>
+      )}
       {rec && (
         <div className="crm-profile-block -notop">
           <div className="crm-profile-block-head">
             <div className="crm-profile-block-title">پیش‌فاکتور <span dir="ltr">{rec.number}</span></div>
             <div className="crm-table-actions">
-              {!rec.cancelled && <button type="button" className="crm-btn-ghost" onClick={() => setDocs(true)}><DownloadIcon />اسناد</button>}
+              {!rec.cancelled && <button type="button" className="crm-btn-ghost" onClick={() => setDocs(true)}><DownloadIcon />چاپ / صدور اسناد</button>}
               {canApprove && <button type="button" className="crm-btn-primary" onClick={approve} disabled={busy}><CheckIcon />تأیید</button>}
               {canApprove && rec.status === 'pending' && <button type="button" className="crm-btn-ghost" onClick={() => setReason('reject')}><XCircleIcon />رد</button>}
+              {canDelete && <span className="crm-header-divider" />}
               {canDelete && <button type="button" className="crm-btn-danger" onClick={() => setReason('delete')}><TrashIcon />حذف</button>}
             </div>
           </div>
@@ -590,7 +675,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
             {cfg.showFreight && (
               <div className="crm-field">
                 <label>هزینه حمل</label>
-                <input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={f.freight} onChange={setInput('freight')} disabled={ro} />
+                <NumField value={f.freight} onChange={setInput('freight')} disabled={ro} />
               </div>
             )}
             <div className="crm-field">
@@ -607,7 +692,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
             </div>
             <div className="crm-field">
               <label>درصد پیش‌پرداخت</label>
-              <input className="crm-input crm-mono" dir="ltr" type="number" min="0" max="100" step="1" value={f.advancePct} onChange={setInput('advancePct')} disabled={ro} />
+              <NumField value={f.advancePct} onChange={setInput('advancePct')} disabled={ro} />
             </div>
             <div className="crm-field">
               <label>سررسید مانده</label>
@@ -627,6 +712,16 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
             </div>
           </div>
           </div>
+          {!ro && (!rec || rec.status !== 'approved') && (
+            <ScheduleEditor
+              rows={sched}
+              setRows={setSched}
+              total={totals ? totals.total : 0}
+              open={schedOpen}
+              setOpen={setSchedOpen}
+              onDefault={() => setSched(fromApi(defaultSchedule(f.termsPayment, { advancePct: f.advancePct }, docSettings || undefined)))}
+            />
+          )}
           <div className="crm-required-note">فیلدهای ستاره‌دار الزامی هستند.</div>
         </>
       )}
@@ -638,6 +733,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
               <div className="crm-profile-block-title">اقلام <span>({items.length.toLocaleString('en-US')})</span></div>
               {!ro && <button type="button" className="crm-btn-primary" onClick={() => setItems((list) => [...list, blankItem()])}><PlusIcon />افزودن کالا</button>}
             </div>
+            {!totals && items.some((i) => i.name.trim()) && <div className="crm-badge-row"><span className="crm-badge">مبلغ کل بیش از حد مجاز است</span></div>}
             {totals && (
               <div className="crm-badge-row">
                 <span className="crm-badge" dir="ltr">جمع اقلام: {money(totals.subtotal)} {f.currency}</span>
@@ -726,7 +822,8 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
       )}
 
       {rec && tab === 'payments' && <ProformaPayments rec={rec} user={user} onRec={onRec} onChanged={onChanged} pay={pay} setPay={setPay} lock={lock} />}
-      {rec && tab === 'bols' && <ProformaBols rec={rec} onRec={onRec} onChanged={onChanged} lock={lock} />}
+      {rec && tab === 'bols' && <ProformaBols rec={rec} issuers={issuers} onRec={onRec} onChanged={onChanged} lock={lock} />}
+      {rec && tab === 'files' && <ProformaDocuments rec={rec} onRec={onRec} onChanged={onChanged} lock={lock} />}
       {rec && (tab === 'comments' || tab === 'history') && !feedLoaded && (
         <div className="crm-empty">
           {feedFailed ? <>بارگذاری ناموفق بود <button type="button" className="crm-btn-ghost" onClick={() => setFeedTry((n) => n + 1)}>تلاش دوباره</button></> : 'در حال بارگذاری…'}

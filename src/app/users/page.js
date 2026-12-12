@@ -7,13 +7,13 @@ import UsersPanel from '../../components/users/UsersPanel.jsx';
 import UserFormModal from '../../components/users/UserFormModal.jsx';
 import { toast } from '../../components/ui/Toast.jsx';
 import { confirm } from '../../lib/confirm.js';
+import { friendlyErr } from '../../lib/errors.js';
 
 function isUnauthorized(err) {
   return err && (err.message === 'UNAUTHORIZED' || err.message === 'FORBIDDEN');
 }
 function cleanErr(err, fallback) {
-  const m = err && err.message ? err.message : '';
-  return m.startsWith('VALIDATION') ? m.replace('VALIDATION: ', '') : fallback;
+  return friendlyErr(err, fallback);
 }
 
 export default function UsersPage() {
@@ -83,7 +83,7 @@ export default function UsersPage() {
       load();
     } catch (err) {
       if (isUnauthorized(err)) { router.push('/login'); return; }
-      toast('تغییر وضعیت ناموفق بود');
+      toast(cleanErr(err, 'تغییر وضعیت ناموفق بود'));
     }
   }
 
@@ -100,7 +100,7 @@ export default function UsersPage() {
       load();
     } catch (err) {
       if (isUnauthorized(err)) { router.push('/login'); return; }
-      toast(err?.message === 'cannot delete self' ? 'حذف حساب خودتان ممکن نیست' : 'حذف ناموفق بود');
+      toast(err?.message === 'cannot delete self' ? 'حذف حساب خودتان ممکن نیست' : cleanErr(err, 'حذف ناموفق بود'));
     }
   }
 

@@ -6,10 +6,12 @@ import { toast } from '../ui/Toast.jsx';
 import { PlusIcon, TrashIcon } from '../ui/Icon.jsx';
 import { confirm } from '../../lib/confirm.js';
 import { useUiStore } from '../../lib/uiStore.js';
-import { FX_DEFAULT, assertPaymentDate, canDecide, canRemovePayment, convertPayment, todayIso } from '../../lib/documents/rules.js';
-import { addPaymentAction, deletePaymentAction, getProformaAction, uploadAttachment, attachmentUrl } from '../../lib/documents/api.js';
+import { FX_DEFAULT, assertPaymentDate, canAllocatePayment, canDecide, canRemovePayment, convertPayment, todayIso } from '../../lib/documents/rules.js';
+import { addPaymentAction, allocatePaymentAction, deletePaymentAction, getProformaAction, uploadAttachment, attachmentUrl } from '../../lib/documents/api.js';
 import { cleanErr, isoDisplay, money, newId } from '../../lib/documents/format.js';
 import AttachmentField from './AttachmentField.jsx';
+import NumField from './NumField.jsx';
+import PaymentSchedule, { OUT_OF_TURN, instalmentOptions, oldestOpen } from './PaymentSchedule.jsx';
 import { useDocSettings } from './hooks.js';
 
 const blank = (rec) => ({ date: todayIso(), amount: '', currency: rec.currency, rate: '', method: '', note: '' });
@@ -24,7 +26,12 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
   const [processing, setProcessing] = useState(false);
   const [fieldKey, setFieldKey] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [inst, setInst] = useState(undefined);
   const live = rec.status === 'approved' && !rec.cancelled;
+  const hasSchedule = (rec.paymentSchedule || []).length > 0;
+  const rule = !!settings && settings.scheduleRule === true;
+  const insOpts = instalmentOptions(rec);
+  const shownInst = inst !== undefined ? inst : rule ? oldestOpen(rec) || '' : '';
   const foreign = f.currency !== rec.currency;
   const set = (k) => (v) => setF((s) => ({ ...s, [k]: v }));
   const setInput = (k) => (e) => set(k)(e.target.value);
@@ -41,6 +48,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
   function reset() {
     setPay(null);
     setF(blank(rec));
+    setInst(undefined);
     setReceipt(undefined);
     setMissing(false);
     setFieldKey((k) => k + 1);
@@ -63,9 +71,10 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
       if (!before) { toast(cleanErr(readErr, 'ارتباط برقرار نشد؛ دوباره تلاش کنید')); return; }
       const known = before.proforma.payments.find((p) => p.id === att.payment.id);
       if (known && (known.receipt || !att.receipt)) { finish(before); return; }
+      let added = null;
       if (!known) {
         try {
-          await addPaymentAction(rec.id, att.payment);
+          added = await addPaymentAction(rec.id, att.payment);
         } catch (err) {
           toast(cleanErr(err, 'ثبت پرداخت ناموفق بود'));
           if (err && err.message && /^(VALIDATION|Validation \[)/.test(err.message)) {
@@ -84,7 +93,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
           return;
         }
       }
-      const fresh = await getProformaAction(rec.id).catch(() => null);
+      const fresh = added && !att.receipt ? added : await getProformaAction(rec.id).catch(() => null);
       if (!fresh) { toast('ارتباط برقرار نشد؛ دوباره تلاش کنید'); return; }
       finish(fresh);
     } finally {
@@ -96,6 +105,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
   function start() {
     if (busy || processing || pay) return;
     if (lock.current) { toast('عملیات قبلی هنوز در حال انجام است'); return; }
+    if (f.amount !== '' && Number.isNaN(Number(f.amount))) { toast('مبلغ پرداخت نامعتبر است'); return; }
     if (!(Number(f.amount) > 0)) { toast('مبلغ پرداخت را وارد کنید'); return; }
     if (!f.date) { toast('تاریخ پرداخت را وارد کنید'); return; }
     try { assertPaymentDate(f.date); } catch (err) { toast(err.message.replace(/^VALIDATION: /, '')); return; }
@@ -111,6 +121,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
         rate: foreign ? f.rate : '',
         method: f.method.trim(),
         note: f.note.trim(),
+        ...(hasSchedule && (shownInst || rule) ? { instalmentId: shownInst && shownInst !== OUT_OF_TURN ? shownInst : null } : {}),
       },
       receipt: hasReceipt ? receipt : null,
     };
@@ -190,11 +201,26 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
     }
   }
 
+  async function allocate(p, instalmentId) {
+    if (!instalmentId || lock.current || busy || pay) return;
+    setBusy(true);
+    try {
+      onRec((await allocatePaymentAction(rec.id, p.id, instalmentId)).proforma);
+      onChanged();
+      toast('پرداخت به قسط تخصیص یافت');
+    } catch (err) {
+      toast(cleanErr(err, 'تخصیص پرداخت ناموفق بود'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const canAttach = (p) => canDecide(user) || p.recordedBy === user.id;
   const canRemove = (p) => canRemovePayment(user, { recordedBy: p.recordedBy, hasReceipt: !!p.receipt, createdAt: p.createdAt }, required);
 
   return (
     <>
+      <PaymentSchedule rec={rec} user={user} onRec={onRec} onChanged={onChanged} lock={lock} />
       {pay ? (
         <div className="crm-profile-block -notop">
           <div className="crm-profile-block-head">
@@ -222,16 +248,22 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
             </div>
             <div className="crm-field">
               <label>مبلغ *</label>
-              <input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={f.amount} onChange={setInput('amount')} />
+              <NumField value={f.amount} onChange={setInput('amount')} />
             </div>
             <div className="crm-field">
               <label>ارز پرداخت</label>
               <Dropdown value={f.currency} onChange={set('currency')} options={currencyOpts} placeholder="انتخاب کنید" />
             </div>
+            {hasSchedule && (
+              <div className="crm-field">
+                <label>قسط</label>
+                <Dropdown value={shownInst} onChange={setInst} options={[...insOpts, { value: OUT_OF_TURN, label: 'پرداخت خارج از نوبت' }]} placeholder="بدون تخصیص" />
+              </div>
+            )}
             {foreign && (
               <div className="crm-field">
                 <label>نرخ (واحد در هر ۱ دلار)</label>
-                <input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={f.rate} onChange={setInput('rate')} placeholder={String(fx[f.currency] || '')} />
+                <NumField value={f.rate} onChange={setInput('rate')} placeholder={String(fx[f.currency] || '')} />
               </div>
             )}
             <div className="crm-field">
@@ -265,6 +297,14 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
             {p.receipt && <a className="crm-badge -clickable" href={attachmentUrl(p.receipt.id)} target="_blank" rel="noreferrer">فیش پرداخت</a>}
             {!p.receipt && required && <span className="crm-badge">بدون فیش</span>}
           </div>
+          {live && hasSchedule && !(rec.paymentSchedule || []).some((i) => i.id === p.instalmentId) && canAllocatePayment(user, p) && (
+            <div className="crm-form-grid">
+              <div className="crm-field -span2">
+                <label>تخصیص به قسط</label>
+                <Dropdown value="" onChange={(v) => allocate(p, v)} options={insOpts} placeholder="انتخاب قسط" />
+              </div>
+            </div>
+          )}
           {!p.receipt && required && live && canAttach(p) && (
             <div className="crm-form-grid">
               <AttachmentField label="افزودن فیش" span=" -span2" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(b) => attach(p, b)} onBusy={setProcessing} />
@@ -272,7 +312,7 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
           )}
         </div>
       ))}
-      {!rec.payments.length && live && <div className="crm-empty">پرداختی ثبت نشده است</div>}
+      {!rec.payments.length && live && <div className="crm-empty">هنوز پرداختی ثبت نشده — <button type="button" className="crm-btn-ghost" onClick={start} disabled={busy || processing}>ثبت پرداخت</button></div>}
     </>
   );
 }

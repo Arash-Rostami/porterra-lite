@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation';
 import KpiCards from '../dashboard/KpiCards.jsx';
 import DashboardFilters, { emptyDashboardFilters } from '../dashboard/DashboardFilters.jsx';
 import Dropdown from '../ui/Dropdown.jsx';
-import { SettingsIcon } from '../ui/Icon.jsx';
+import Link from 'next/link';
+import { SearchIcon, SettingsIcon } from '../ui/Icon.jsx';
 import { useTheme } from '../../lib/theme.js';
 import { useUiStore } from '../../lib/uiStore.js';
 import { useStore } from '../../lib/store.js';
@@ -21,6 +22,7 @@ const DocSettingsModal = dynamic(() => import('./DocSettingsModal.jsx'), { ssr: 
 
 const currencyOptsOf = (settings) => Object.keys(settings ? settings.fx : FX_DEFAULT).map((c) => ({ value: c, label: c }));
 
+const KPI_LINKS = { total: '/documents/proformas', usdApproved: '/documents/proformas?status=approved' };
 const STATUS_KEYS = ['approved', 'pending', 'rejected', 'cancelled'];
 const STATUS_LABELS = ['تأیید شده', 'در انتظار تأیید', 'رد شده', 'لغو شده'];
 const STATUS_COLORS = ['--good', '--warn', '--rust', '--info'];
@@ -57,7 +59,7 @@ export default function DocumentsDashboard({ initial, experts, issuers }) {
 
   const dueList = useMemo(() => dueReminders(reminders, currentUser, todayIso()), [reminders, currentUser]);
   const scope = useMemo(() => ({ expert: [].concat(filters.coordinator || []).join(','), from: filters.dateFrom, to: filters.dateTo, issuer: filters.issuer || '', currency: [].concat(filters.currency || []).join(','), status }), [filters, status]);
-  const kpis = useMemo(() => kpiItems(data, { decider, dueReminders: dueList.length }), [data, decider, dueList]);
+  const kpis = useMemo(() => kpiItems(data, { decider, dueReminders: dueList.length }).map((k) => (KPI_LINKS[k.key] ? { ...k, target: KPI_LINKS[k.key] } : k)), [data, decider, dueList]);
   const statusData = useMemo(() => STATUS_KEYS.map((k) => data.totals[k]), [data]);
   const months = useMemo(() => bucketMonths(data.days, calendar, data.asOf), [data, calendar]);
   const aging = useMemo(() => AGING_LABELS.map((_, i) => Math.round(data.aging.find((a) => a.k === i)?.usd || 0)), [data]);
@@ -74,6 +76,7 @@ export default function DocumentsDashboard({ initial, experts, issuers }) {
           <>
             <Dropdown value={issuer} onChange={(v) => setFilters((f) => ({ ...f, issuer: v }))} options={issuerOpts} placeholder="همه صادرکنندگان" />
             <Dropdown multiple value={currency} onChange={(v) => setFilters((f) => ({ ...f, currency: v }))} options={currencyOptsOf(settings)} placeholder="همه ارزها" />
+            <Link className="crm-btn-ghost" href={`/documents?tab=assistant&q=${encodeURIComponent('معوقات این ماه')}`}><SearchIcon />معوقات این ماه</Link>
             {decider && <button type="button" className="crm-btn-ghost" onClick={() => setSettingsOpen(true)}><SettingsIcon />تنظیمات</button>}
           </>
         )}

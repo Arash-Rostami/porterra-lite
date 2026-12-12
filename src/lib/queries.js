@@ -267,11 +267,11 @@ export async function listNotificationsFor(forAgent, {proforma = true, crm = tru
     const rows = await exec(conn, `SELECT ${NOTIFICATION_SELECT} FROM \`notifications\` WHERE \`for_agent\`=?${types}`, [forAgent]);
     return (rows || []).map(rowToNotification);
 }
-export async function createNotification(notif, conn) {
+export async function createNotification(notif, conn, keepExisting = false) {
     const row = notificationToRow(notif);
     const sql = `INSERT INTO \`notifications\` (\`${NOTIFICATION_COLS.join('`,`')}\`)
                  VALUES (${ph(NOTIFICATION_COLS.length)})
-                 ON DUPLICATE KEY UPDATE ${NOTIFICATION_SET.map((x) => `\`${x}\`=VALUES(\`${x}\`)`).join(',')}`;
+                 ON DUPLICATE KEY UPDATE ${keepExisting ? '`id`=`id`' : NOTIFICATION_SET.map((x) => `\`${x}\`=VALUES(\`${x}\`)`).join(',')}`;
     await exec(conn, sql, NOTIFICATION_COLS.map((c) => row[c]));
 }
 export async function markNotificationRead(id, forAgent, conn) {

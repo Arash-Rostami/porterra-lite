@@ -37,6 +37,7 @@ Set in the Chabokan dashboard, never in files. Applied at container start — **
 - `MYSQL_PASSWORD` — DB password
 - `MYSQL_DATABASE` — `porterra-lite`
 - `ENCRYPTION_KEY` — **must equal the local `.env.local` value exactly** (44-char base64, 32 bytes). Decrypts the migrated `users.passwordCipher` rows and the session cookies. Mismatched or empty = every login fails with "ایمیل یا گذرواژه نادرست است".
+- `DB_POOL` — optional MySQL connection-pool size (default `10`; an invalid or non-positive value falls back to 10).
 - `MYSQL_SSL` — leave blank (Chabokan-internal DB); set `1` only if the MySQL is external and requires TLS (`accept` = TLS without cert verify).
 
 ## Verifying it's live
@@ -64,13 +65,11 @@ New uploads (logos, stamps, receipts, BOL images) are written to `uploads/docume
 0. **Before anything:** the local browser pass is done and `npm test` is green. Nothing else (palettes, login images, disk uploads) needs a server step.
 1. **Backup** the production database (phpMyAdmin → Export → SQL) and confirm the backup restores. Once files exist on disk, also back up the `uploads` folder with it.
 2. In the PaaS confirm the permanent path `uploads` exists (it does not need any other setting). `max_allowed_packet` only matters when loading data that holds images in `attachments.data` (8 MB is plenty; new uploads no longer travel through the DB).
-3. Run `db/production-documents.sql` in phpMyAdmin in **one** submission (SQL tab, production database selected). Read the verification output against the expected result printed beside each query; if phpMyAdmin shows only the last result set, run section 4 (Verification) of the file again as a second submission. Deploy only when it matches.
 4. Environment variables: **none new** (no AI key; the `SSO_*` variables are unchanged).
 5. `chabok deploy`, then `chabok service restart -s porterra-lite` (restart twice if the scaffold gotcha above appears).
 6. In the Users screen set «دسترسی به میزکار» per user (`crm` is the default for everyone existing; admin/developer always have both). There is no CLI flag for it (`scripts/create-user.mjs` has no `--access`); new users are created `crm` and changed on that screen.7. First upload test: as an admin, upload an issuer logo of about 1.9 MB (Documents → صادرکنندگان). Use a **WebP or GIF** file of that size (the upload field re-encodes and downscales PNG/JPEG over about 512 KB in the browser). Then verify the file exists under `uploads/documents/` and is shown back in the screen; then redeploy once and confirm it is still there (proves the permanent path works).
 8. Cache-header check: signed in, `curl -I -b <session cookie> https://<host>/documents/land.json` and `/documents/hs.json` must show `Cache-Control: private, max-age=86400`. Unverified until run once on the deployed server.
 9. Data import: **done once on 2026-11-26** (45 proformas, 71 payments, 21 consignees, 3 issuers, products under `CAT-documents`, via a generated SQL file; the importer script was removed afterwards). To reproduce the data on another server, restore the production backup (database + the `uploads` folder) — do not restore a local dump: it carries test rows and `payments.recorded_by` holds local `users.id` values. Imported rows have `imp-` ids; the removal SQL is in `db/README.md`.
-10. Rollback is a separate, destructive file: `db/production-documents-rollback.sql` (backup first — database AND the `uploads` folder; one submission; it does not touch the files, delete `uploads/documents/` by hand afterwards if you want them gone). Redeploy the **previous build first**, then run the file (the new build selects `users.access` and fails on every request once the column is gone). The file deactivates documents-only users (`access='documents'`, not admin/developer) so they do not become full-scope CRM users; re-enable them by hand if wanted.
 
 ### Saved document copies (Stage 4)
 
@@ -78,6 +77,24 @@ New uploads (logos, stamps, receipts, BOL images) are written to `uploads/docume
 - The saved PDFs are files under the permanent uploads path (`uploads/documents/gen-*`), NOT in the database dump: back up and restore the database and the uploads folder together, otherwise copies return 404.
 - Upload size: copies are capped at 6 MB. Only about 1.9 MB has been proven through the Chabokan proxy so far — after deploying, save one real ~5 MB PDF and confirm it works.
 - Disk growth estimate (not measured): about 1 GB per year at ~20 proformas a month × 4 documents × 2 versions; check real file sizes after the first week.
+
+### Deployment stages: SPEC-export upgrade (payment schedule, per-BOL documents, products)
+
+For a production database that already has the Documents workspace. Stop at the first failure. Details of the SQL: `db/README.md` «SPEC-export upgrade».
+
+0. **Preconditions:** the Documents tables already exist on the server (the migration's first row says `ok`); `uploads` is still a permanent path; optional `DB_POOL`; pick a quiet time.
+1. **Backup** the database dump AND the whole `uploads/` folder; keep both until the last stage is done.
+2. **Migration:** run the guarded SQL (`db/production-spec-export.sql`) in phpMyAdmin in ONE submission; re-running is safe. Verify `SHOW COLUMNS FROM payments LIKE 'instalment_id'` and `SHOW TABLES LIKE 'proforma_dues'` each return a row.
+3. **Deploy the code** as usual (`chabok deploy`, restart). The `scheduleRule` switch is OFF by default, so overdue behaves as before; the new screens (schedule editor, CI/PL forms, «اسناد» tab, «داشبورد من», `/documents/products`) are live. Smoke test: a proforma, the list, the calendar, `/documents?tab=my`, `/documents/products`.
+4. **Read-only reports** (write nothing): `npm run db:schedule-report` (who becomes/stops being overdue under the new rule, straddled payments), `npm run db:schedule-backfill` (**dry-run**, prints `DRY-RUN … written=0` and `toWrite/payments/allocated/unallocated/straddled`), `npm run db:product-report` (merge/no-HS/duplicate product names to clean on `/documents/products`). **The CLI scripts need the server's environment:** they run through `node --env-file=.env.local`, so on the PaaS provide the real `MYSQL_*` variables (or an equivalent `.env.local` file) in the shell where you run them, and they refuse to run when the connected database differs from `MYSQL_DATABASE`.
+5. **Owner review** of the reports: the STOP list (minor gaps under 1000 USD stop counting as overdue), straddled payments, unallocated payments (the switch is refused while an approved case with a balance has a payment not linked to its schedule).
+6. **Backfill (writes — only with the owner's explicit OK):** `npm run db:schedule-backfill -- --apply` creates the migrated schedules (flagged «ساخته‌شده خودکار») and `proforma_dues` rows and allocates payments oldest-first. Re-run the dry-run: `toWrite=0`; spot-check three cases.
+7. **Switch on:** an admin/developer ticks the schedule rule in the Documents settings modal. The server refuses until every approved case has dues rows and no unlinked payment. Within about 10 seconds (settings cache) the list, dashboard, customers, calendar, tasks and the daily digest follow the schedule. Rolling back the rule alone = untick it.
+8. **Post-deploy:** run one real two-BOL case end to end (add BOL, approve draft, BOL image, issue CI/PL per BOL, payment with receipt, check calendar and «داشبورد من»); test PDF/print once on the browsers/iPads actually used (`html2canvas` is verified on Chromium only); brief the experts. Minimum browser: Chrome/Edge 111+ (`color-mix`), Safari 16.4+.
+
+Rollback: rule problems → untick the switch; code problems → redeploy the previous build (the new columns/table are additive and harmless to it); full revert → restore the stage-1 dump AND the `uploads/` copy together.
+
+New file kinds (`ci`, `pl`, `coo`, `insurance`, `inspection`, `other`: PDF/JPG/PNG/DOCX/XLSX up to 6 MB, several per owner) are written to the same `uploads/documents/<attachment id>` path; deleting one in the app is a soft delete (the file stays on disk, an admin can restore it), so `uploads` only grows — include it in every backup.
 
 ### Browser/runtime checklist for the owner (never run in a browser yet)
 

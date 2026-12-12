@@ -1,67 +1,46 @@
 'use client';
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import Modal from '../ui/Modal.jsx';
 import Dropdown from '../ui/Dropdown.jsx';
 import { toast } from '../ui/Toast.jsx';
-import { SearchIcon, XCircleIcon } from '../ui/Icon.jsx';
-import { updateBolAction } from '../../lib/documents/api.js';
+import { DocumentIcon, SearchIcon, XCircleIcon } from '../ui/Icon.jsx';
 import SavedCopies from './SavedCopies.jsx';
 import { useStore } from '../../lib/store.js';
-import { canDecide, todayIso } from '../../lib/documents/rules.js';
+import { canDecide } from '../../lib/documents/rules.js';
 import { DOC_TYPES, docType, printUrl } from '../../lib/documents/docs.js';
-import { cleanErr } from '../../lib/documents/format.js';
+
+const BolDocForm = dynamic(() => import('./BolDocForm.jsx'));
 
 const DOC_OPTIONS = DOC_TYPES.map((d) => ({ value: d.value, label: d.label }));
 
-export default function DocumentPicker({ rec, onRec, onClose }) {
+export default function DocumentPicker({ rec, onRec, onClose, initialDoc = 'pi', initialBolId }) {
   const options = rec.status === 'approved' ? DOC_OPTIONS : DOC_OPTIONS.filter((o) => o.value === 'pi');
   const user = useStore((s) => s.currentUser);
-  const [doc, setDoc] = useState('pi');
-  const [bolId, setBolId] = useState(rec.bols.length ? rec.bols[0].id : '');
-  const [draft, setDraft] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [doc, setDoc] = useState(initialDoc);
+  const [bolId, setBolId] = useState(initialBolId || (rec.bols.length ? rec.bols[0].id : ''));
+  const [form, setForm] = useState(false);
+  const [round, setRound] = useState(0);
   const type = docType(doc);
   const bol = rec.bols.find((b) => b.id === bolId);
-  const saved = (bol && type.field && bol[type.field]) || '';
-  const suggested = type.value === 'pl' && bol && bol.ciNo ? `${bol.ciNo}-PL` : '';
-  const value = draft ?? (saved || suggested);
-  const numbered = !!type.field;
-  const dirty = numbered && value.trim() !== saved;
   const bolOptions = rec.bols.map((b) => ({ value: b.id, label: b.number || '—' }));
   const href = printUrl(rec.id, doc, type.needsBol ? bolId : '');
 
-  async function go(e) {
-    if (busy) {
-      e.preventDefault();
-      return;
-    }
+  function go(e) {
     if (type.needsBol && !bol) {
       e.preventDefault();
       toast('ابتدا یک بارنامه ثبت کنید');
       return;
     }
-    if (numbered && !value.trim()) {
+    if (type.field) {
       e.preventDefault();
-      toast(`شماره ${type.label} الزامی است`);
-      return;
+      setForm(true);
     }
-    const needsDate = numbered && !bol[type.dateField];
-    if (!dirty && !needsDate) return;
-    e.preventDefault();
-    const tab = window.open('', '_blank');
-    if (tab) tab.opener = null;
-    setBusy(true);
-    try {
-      const patch = { [type.field]: value.trim(), ...(needsDate ? { [type.dateField]: (type.value === 'pl' && bol.ciDate) || todayIso() } : {}) };
-      onRec((await updateBolAction(rec.id, bol.id, { patch })).proforma);
-      setDraft(null);
-      if (tab) tab.location.href = href;
-      else toast('پنجره جدید مسدود شد؛ دوباره «نمایش سند» را بزنید');
-    } catch (err) {
-      if (tab) tab.close();
-      toast(cleanErr(err, 'ذخیره شماره ناموفق بود'));
-    }
-    setBusy(false);
+  }
+
+  function closeForm() {
+    setForm(false);
+    setRound((n) => n + 1);
   }
 
   return (
@@ -71,7 +50,7 @@ export default function DocumentPicker({ rec, onRec, onClose }) {
       title="اسناد پیش‌فاکتور"
       width="3xl"
       actions={<>
-        <a className="crm-btn-primary" href={href} target="_blank" rel="noopener" onClick={go}><SearchIcon />نمایش سند</a>
+        <a className="crm-btn-primary" href={href} target="_blank" rel="noopener" onClick={go}>{type.field ? <DocumentIcon /> : <SearchIcon />}{type.field ? 'باز کردن فرم' : 'نمایش سند'}</a>
         <button type="button" className="crm-btn-ghost" onClick={onClose}><XCircleIcon />بستن</button>
       </>}
     >
@@ -82,7 +61,7 @@ export default function DocumentPicker({ rec, onRec, onClose }) {
             <div className="crm-badge-row" role="radiogroup" aria-label="نوع سند">
               {options.map((o) => (
                 <label key={o.value} className="crm-check-row">
-                  <input type="radio" name="doc-type" checked={doc === o.value} onChange={() => { setDoc(o.value); setDraft(null); }} />
+                  <input type="radio" name="doc-type" checked={doc === o.value} onChange={() => setDoc(o.value)} />
                   <span>{o.label}</span>
                 </label>
               ))}
@@ -93,18 +72,13 @@ export default function DocumentPicker({ rec, onRec, onClose }) {
           <div className="crm-field -solo">
             <label>بارنامه</label>
             {rec.bols.length
-              ? <Dropdown value={bolId} onChange={(v) => { setBolId(v); setDraft(null); }} options={bolOptions} placeholder="انتخاب کنید" />
+              ? <Dropdown value={bolId} onChange={setBolId} options={bolOptions} placeholder="انتخاب کنید" />
               : <div className="crm-empty">بارنامه‌ای ثبت نشده است</div>}
           </div>
         )}
-        {numbered && bol && (
-          <div className="crm-field -solo">
-            <label>شماره {type.label} *</label>
-            <input className="crm-input crm-mono" dir="ltr" value={value} onChange={(e) => setDraft(e.target.value)} maxLength={64} />
-          </div>
-        )}
       </div>
-      <SavedCopies rec={rec} doc={doc} bolId={type.needsBol ? bolId : ''} canSeeViews={canDecide(user)} />
+      <SavedCopies key={round} rec={rec} doc={doc} bolId={type.needsBol ? bolId : ''} canSeeViews={canDecide(user)} />
+      {form && bol && <BolDocForm rec={rec} bolId={bol.id} kind={doc} onRec={onRec} onClose={closeForm} />}
     </Modal>
   );
 }

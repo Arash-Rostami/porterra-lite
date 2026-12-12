@@ -1,6 +1,7 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { PencilIcon, TrashIcon, PlusIcon, ArrowsUpDownIcon } from '../ui/Icon.jsx';
+import { PencilIcon, TrashIcon } from '../ui/Icon.jsx';
+import { AddButton, ClearFilterButton, SortMark } from '../ui/ListControls.jsx';
 import Dropdown from '../ui/Dropdown.jsx';
 import { textFilter } from '../../lib/filters.js';
 import { toast } from '../ui/Toast.jsx';
@@ -75,7 +76,7 @@ export default function IssuersPanel({ initial }) {
     setSort((s) => (s.key === key ? { key, dir: s.dir * -1 } : { key, dir: key === 'name' ? 1 : -1 }));
     setPage(1);
   }
-  const sortMark = (key) => (sort.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : <ArrowsUpDownIcon width={11} height={11} className="crm-sort-hint-icon" />);
+  const sortMark = (key) => <SortMark active={sort.key === key} asc={sort.dir === 1} />;
   function changePerPage(v) {
     setPerPage(v);
     setPage(1);
@@ -147,9 +148,9 @@ export default function IssuersPanel({ initial }) {
           <Dropdown value={f.active} onChange={setFilter('active')} options={ACTIVE_OPTS} placeholder="همه وضعیت‌ها" />
           <Dropdown value={f.logo} onChange={setFilter('logo')} options={HAS_OPTS} placeholder="لوگو: همه" />
           <Dropdown value={f.stamp} onChange={setFilter('stamp')} options={HAS_OPTS} placeholder="مهر: همه" />
-          {filterActive && <button type="button" className="crm-suggest-clear-mini" title="پاک کردن" aria-label="پاک کردن" onClick={clearFilters}><TrashIcon /></button>}
+          {filterActive && <ClearFilterButton onClick={clearFilters} />}
           <div className="crm-table-actions">
-            <button type="button" className="crm-btn-primary" onClick={() => setModal({ issuer: null })}><PlusIcon />افزودن صادرکننده</button>
+            <AddButton onClick={() => setModal({ issuer: null })}>افزودن صادرکننده</AddButton>
           </div>
         </div>
         <div className="crm-table-wrap">
@@ -167,9 +168,9 @@ export default function IssuersPanel({ initial }) {
             </thead>
             <tbody>
               {!issuers.length ? (
-                <tr><td colSpan={7}><div className="crm-empty">صادرکننده‌ای ثبت نشده است</div></td></tr>
+                <tr><td colSpan={7}><div className="crm-empty">هنوز صادرکننده‌ای ثبت نشده — <button type="button" className="crm-btn-ghost" onClick={() => setModal({ issuer: null })}>افزودن صادرکننده</button></div></td></tr>
               ) : !filtered.length ? (
-                <tr><td colSpan={7}><div className="crm-empty">نتیجه‌ای پیدا نشد</div></td></tr>
+                <tr><td colSpan={7}><div className="crm-empty">نتیجه‌ای پیدا نشد <button type="button" className="crm-btn-ghost" onClick={clearFilters}>پاک کردن فیلترها</button></div></td></tr>
               ) : pageItems.map((i) => <Row key={i.id} i={i} onEdit={(x) => setModal({ issuer: x })} onDelete={handleDelete} />)}
             </tbody>
           </table>

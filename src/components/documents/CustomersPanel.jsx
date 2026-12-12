@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -9,19 +9,24 @@ import DateField from '../ui/DateField.jsx';
 import Modal from '../ui/Modal.jsx';
 import Pagination from '../ui/Pagination.jsx';
 import { toast } from '../ui/Toast.jsx';
-import { ArrowsUpDownIcon, DownloadIcon, SearchIcon, TrashIcon, XCircleIcon } from '../ui/Icon.jsx';
+import { DownloadIcon, PrinterIcon, SearchIcon, XCircleIcon } from '../ui/Icon.jsx';
+import { ClearFilterButton, ExportButton, SortMark } from '../ui/ListControls.jsx';
 import { useUiStore } from '../../lib/uiStore.js';
 import { monthTotals } from '../../lib/documents/stats.js';
 import { FX_DEFAULT } from '../../lib/documents/rules.js';
 import { summaryAction } from '../../lib/documents/api.js';
 import { STATUS_BADGES, cleanErr, expertName, isoDisplay, money, statusBadge } from '../../lib/documents/format.js';
 import { useDocSettings, useRemoteList } from './hooks.js';
+import Collapsible from './Collapsible.jsx';
 
 const ProformaFormModal = dynamic(() => import('./ProformaFormModal.jsx'), { ssr: false });
 
 const ROWS_PER_PAGE = 10;
 const EXPORT_SIZE = 100;
 const EXPORT_MAX = 5000;
+const PAGE_ROWS = 500;
+const EXPORT_MAX_ROWS = 5000;
+const PRINT_MAX_ROWS = 1000;
 const STATUS_OPTS = [...Object.entries(STATUS_BADGES).map(([value, b]) => ({ value, label: b.text })), { value: 'cancelled', label: 'لغو شده' }];
 const STATE_OPTS = [
   { value: 'debt', label: 'مانده‌دار' },
@@ -41,7 +46,7 @@ function SortTh({ k, sort, onSort, compact, children }) {
   return (
     <th onClick={() => onSort(k)}>
       {children}
-      {sort.key === k ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : <ArrowsUpDownIcon width={11} height={11} className="crm-sort-hint-icon" />}
+      <SortMark active={sort.key === k} asc={sort.dir === 'asc'} />
     </th>
   );
 }
@@ -51,6 +56,8 @@ function Detail({ customer, scope, qActive, initialRows, initialMonths, issuers,
   const [tab, setTab] = useState('pi');
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState(null);
+  const [exporting, setExporting] = useState(false);
+  const [printAll, setPrintAll] = useState(null);
   const overdueTab = tab === 'overdue';
   const rows = useRemoteList(initialRows, summaryAction, { view: 'rows', buyer: customer.buyer, ...scope, page, size: ROWS_PER_PAGE, overdue: overdueTab ? '1' : '', sort: overdueTab ? 'odDays' : '' });
   const months = useRemoteList(initialMonths, monthsAction, { buyer: customer.buyer });
@@ -68,30 +75,74 @@ function Detail({ customer, scope, qActive, initialRows, initialMonths, issuers,
     onChanged();
   };
   const open = (id) => setModal({ id });
+  const cards = [
+    { key: 'approved', label: 'جمع تأییدشده', value: Math.round(customer.usdApproved), sub: 'USD' },
+    { key: 'paid', label: 'دریافتی', value: Math.round(customer.usdPaid), sub: 'USD', cls: '-teal' },
+    { key: 'rem', label: 'مانده', value: Math.round(customer.usdRem), sub: 'USD', cls: '-amber' },
+    { key: 'overdue', label: 'معوقه', value: Math.round(customer.usdOverdue), sub: 'USD', cls: '-amber' },
+    { key: 'last', label: 'آخرین دریافتی', value: isoDisplay(customer.lastPay, calendar) },
+    { key: 'credit', label: 'اعتبار', value: Math.max(0, Math.round(customer.usdCredit || 0)), sub: 'USD' },
+  ];
+  async function loadAll(max, extra) {
+    const query = { view: 'rows', buyer: customer.buyer, ...scope, size: PAGE_ROWS, ...extra };
+    const first = await summaryAction({ ...query, page: 1 });
+    let all = first.rows;
+    for (let p = 2; p <= Math.ceil(Math.min(first.total, max) / PAGE_ROWS); p++) all = all.concat((await summaryAction({ ...query, page: p })).rows);
+    return { rows: all, total: first.total };
+  }
+  async function exportStatement() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const res = await loadAll(EXPORT_MAX_ROWS, { sort: 'date', dir: 'desc' });
+      const { exportFactRowsToExcel } = await import('../../lib/excel.js');
+      const out = await exportFactRowsToExcel(res.rows, experts);
+      const count = out.ok ? out.count.toLocaleString('en-US') : '';
+      toast(out.ok ? `${out.count < res.total ? `فقط ${count} از ${res.total.toLocaleString('en-US')}` : count} پیش‌فاکتور در فایل اکسل ذخیره شد` : 'پیش‌فاکتوری برای خروجی گرفتن نیست');
+    } catch (err) {
+      toast(cleanErr(err, 'خروجی ناموفق بود'));
+    }
+    setExporting(false);
+  }
+  async function printStatement() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      setPrintAll(await loadAll(PRINT_MAX_ROWS, { overdue: overdueTab ? '1' : '', sort: overdueTab ? 'odDays' : '' }));
+    } catch (err) {
+      toast(cleanErr(err, 'چاپ ناموفق بود'));
+    }
+    setExporting(false);
+  }
+  useEffect(() => {
+    if (!printAll) return;
+    const id = requestAnimationFrame(() => {
+      window.print();
+      setPrintAll(null);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [printAll]);
+  const shown = printAll ? printAll.rows.slice(0, PRINT_MAX_ROWS) : rows.data.rows;
   const countOf = (forOverdue, grouped) => (qActive ? (forOverdue === overdueTab ? rows.data.total : null) : grouped);
   const total = countOf(false, customer.n);
   const overdueCount = countOf(true, customer.overdue);
 
   return (
     <>
-      <Modal open onClose={onClose} title={customer.buyer} width="4xl" actions={<button type="button" className="crm-btn-ghost" onClick={onClose}><XCircleIcon />بستن</button>}>
-        <div className="crm-company-report-header">
-          <div className="crm-company-report-stats">
-            {total !== null && <span><b>{total.toLocaleString('en-US')}</b> پیش‌فاکتور</span>}
-            <span>تأییدشده: <b dir="ltr">{usd(customer.usdApproved)}</b></span>
-            <span>دریافتی: <b dir="ltr">{usd(customer.usdPaid)}</b></span>
-            <span>مانده: <b dir="ltr">{usd(customer.usdRem)}</b></span>
-            <span>معوقه: <b dir="ltr">{usd(customer.usdOverdue)}</b></span>
-            {customer.usdCredit > 0.01 && <span>اعتبار: <b dir="ltr">{usd(customer.usdCredit)}</b></span>}
-            {customer.maxDays > 0 && <span>بیشترین تأخیر: <b>{customer.maxDays.toLocaleString('en-US')} روز</b></span>}
-            <span>آخرین دریافتی: <b>{isoDisplay(customer.lastPay, calendar)}</b></span>
-            <span>ارزها: {customer.currencies.join('، ') || '—'}</span>
-            <span>کارشناس‌ها: {customer.experts.map((k) => expertName(experts, k)).join('، ') || '—'}</span>
-          </div>
+      <Modal open onClose={onClose} title={`صورت‌حساب مشتری — ${customer.buyer}`} className="crm-statement" width="4xl" actions={<>
+        <button type="button" className="crm-export-btn" disabled={exporting} onClick={exportStatement}><DownloadIcon />خروجی اکسل</button>
+        <button type="button" className="crm-export-btn" disabled={exporting} onClick={printStatement}><PrinterIcon />چاپ صورت‌حساب</button>
+        <button type="button" className="crm-btn-ghost" onClick={onClose}><XCircleIcon />بستن</button>
+      </>}>
+        <KpiCards items={cards} />
+        <div className="crm-badge-row">
+          {total !== null && <span className="crm-badge"><b>{total.toLocaleString('en-US')}</b> پیش‌فاکتور</span>}
+          {customer.maxDays > 0 && <span className="crm-badge">بیشترین تأخیر: <b>{customer.maxDays.toLocaleString('en-US')} روز</b></span>}
+          <span className="crm-badge">ارزها: {customer.currencies.join('، ') || '—'}</span>
+          <span className="crm-badge">کارشناس‌ها: {customer.experts.map((k) => expertName(experts, k)).join('، ') || '—'}</span>
         </div>
         {buckets.length > 0 && (
-          <>
-            <div className="crm-history-item-notes">پیش‌فاکتورهای ۶ ماه اخیر</div>
+          <Collapsible title="پیش‌فاکتورهای ۶ ماه اخیر">
             <div className="crm-company-report-monthly">
               {buckets.map((b) => (
                 <div className="crm-cr-month-row" key={b.key}>
@@ -101,12 +152,13 @@ function Detail({ customer, scope, qActive, initialRows, initialMonths, issuers,
                 </div>
               ))}
             </div>
-          </>
+          </Collapsible>
         )}
         <div className="crm-modal-tabs">
           <button type="button" className={`crm-modal-tab${!overdueTab ? ' -active' : ''}`} onClick={() => pick('pi')}>پیش‌فاکتورها{total !== null && <span> ({total.toLocaleString('en-US')})</span>}</button>
           <button type="button" className={`crm-modal-tab${overdueTab ? ' -active' : ''}`} onClick={() => pick('overdue')}>معوقات{overdueCount !== null && <span> ({overdueCount.toLocaleString('en-US')})</span>}</button>
         </div>
+        {printAll && <div className="crm-history-item-notes">{printAll.total > shown.length ? `فقط ${shown.length.toLocaleString('en-US')} از ${printAll.total.toLocaleString('en-US')}` : printAll.total.toLocaleString('en-US')} پیش‌فاکتور</div>}
         <div className="crm-table-wrap">
           <table className="crm-table">
             <thead>
@@ -115,7 +167,7 @@ function Detail({ customer, scope, qActive, initialRows, initialMonths, issuers,
             <tbody>
               {rows.failed ? (
                 <tr><td colSpan={7}><div className="crm-empty">بارگذاری فهرست ناموفق بود <button type="button" className="crm-btn-ghost" onClick={rows.retry}>تلاش دوباره</button></div></td></tr>
-              ) : rows.data.rows.length ? rows.data.rows.map((p) => {
+              ) : shown.length ? shown.map((p) => {
                 const status = statusBadge(p);
                 return (
                   <tr key={p.id} className="crm-row-link" role="button" tabIndex={0} onClick={() => open(p.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(p.id); } }}>
@@ -259,10 +311,10 @@ export default function CustomersPanel({ initial, issuers, experts, initialState
             <span>تا</span>
             <DateField className="crm-input crm-mono" value={to} onChange={setFilter(setTo)} />
           </div>
-          <button type="button" className="crm-suggest-clear-mini" title="پاک کردن" aria-label="پاک کردن" onClick={clearFilters}><TrashIcon /></button>
+          <ClearFilterButton onClick={clearFilters} />
           <div className="crm-table-actions">
-            <button type="button" className="crm-export-btn" disabled={stale || exporting} onClick={() => handleExport('xlsx')}><DownloadIcon />خروجی اکسل</button>
-            <button type="button" className="crm-export-btn" disabled={stale || exporting} onClick={() => handleExport('csv')}><DownloadIcon />خروجی CSV</button>
+            <ExportButton disabled={stale || exporting} onClick={() => handleExport('xlsx')} />
+            <ExportButton disabled={stale || exporting} onClick={() => handleExport('csv')}>خروجی CSV</ExportButton>
           </div>
         </div>}
         <div className="crm-table-wrap">

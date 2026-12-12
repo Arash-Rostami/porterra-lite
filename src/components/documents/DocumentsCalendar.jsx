@@ -6,20 +6,22 @@ import Utils from '../../lib/utils.js';
 import { toast } from '../ui/Toast.jsx';
 import { addReminder, useStore } from '../../lib/store.js';
 import { summaryAction } from '../../lib/documents/api.js';
-import { cleanErr, newId } from '../../lib/documents/format.js';
+import { KIND_STYLE, cleanErr, newId } from '../../lib/documents/format.js';
 import { eventsOf } from '../../lib/documents/stats.js';
 import { useProformaPicker } from './hooks.js';
+import CalendarPopover from './CalendarPopover.jsx';
 
 const ProformaFormModal = dynamic(() => import('./ProformaFormModal.jsx'), { ssr: false });
 
 const NO_RECORDS = [];
 const LEGEND = [
-  { label: 'صدور پیش‌فاکتور', tone: '-none' },
-  { label: 'رسیدن', tone: '-success' },
-  { label: 'بارگیری', tone: '-progress' },
-  { label: 'سررسید', tone: '-warn' },
-  { label: 'سررسید گذشته', tone: '-fail' },
-];
+  { kinds: ['pi'] },
+  { kinds: ['arrival', 'bolArrival'], key: 'arrival' },
+  { kinds: ['shipment'] },
+  { kinds: ['received'] },
+  { kinds: ['dueAdv', 'dueBal'], key: 'dueAdv', label: 'سررسید' },
+  { kinds: ['overdue'] },
+].map(({ kinds, key = kinds[0], label }) => ({ kinds, label: label || KIND_STYLE[key].label, tone: KIND_STYLE[key].tone, icon: KIND_STYLE[key].icon }));
 
 export default function DocumentsCalendar({ issuers, experts, expert, compact, onChanged }) {
   const currentUser = useStore((s) => s.currentUser);
@@ -77,8 +79,8 @@ export default function DocumentsCalendar({ issuers, experts, expert, compact, o
 
   return (
     <>
-      <CalendarPanel records={NO_RECORDS} reminders={reminders} extraEvents={extra} onOpenExtra={(x) => setModal({ id: x.proformaId })} onRange={load} agentOptions={agentOptions} legend={LEGEND} initialView={compact ? 'week' : 'month'} reminderForm={!compact} reminderSubject={reminderSubject} onSubmitReminder={submitReminder} onOpenReminder={(rm) => { if (rm.ref) setModal({ id: rm.ref }); }} />
-      {modal && <ProformaFormModal proformaId={modal.id} issuers={issuers} experts={experts} onChanged={() => { if (range.current) load(...range.current); onChanged?.(); }} onClose={() => setModal(null)} />}
+      <CalendarPanel records={NO_RECORDS} reminders={reminders} extraEvents={extra} onRange={load} agentOptions={agentOptions} legend={LEGEND} reminderTone={KIND_STYLE.reminder.tone} initialView={compact ? 'week' : 'month'} reminderForm={!compact} reminderSubject={reminderSubject} onSubmitReminder={submitReminder} dayModal renderPopover={(item, close) => <CalendarPopover item={item} experts={experts} onClose={close} onOpen={(id, tab) => setModal({ id, tab })} />} />
+      {modal && <ProformaFormModal proformaId={modal.id} initialTab={modal.tab} issuers={issuers} experts={experts} onChanged={() => { if (range.current) load(...range.current); onChanged?.(); }} onClose={() => setModal(null)} />}
     </>
   );
 }

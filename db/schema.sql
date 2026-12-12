@@ -105,6 +105,11 @@ CREATE TABLE IF NOT EXISTS `products` (
   `created_at`  bigint(20)   NOT NULL,
   `unit`        varchar(10)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `hs`          varchar(16)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `description` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `manufacturer` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `origin`      varchar(64)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `packing`     varchar(64)  COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `active`      tinyint(1)   NOT NULL DEFAULT '1',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_products_name` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -192,6 +197,8 @@ CREATE TABLE IF NOT EXISTS `consignees` (
   `address`     varchar(500) DEFAULT NULL,
   `postal`      varchar(32)  DEFAULT NULL,
   `email`       varchar(255) DEFAULT NULL,
+  `phone`       varchar(32)  DEFAULT NULL,
+  `commercial_code` varchar(64) DEFAULT NULL,
   `created_at`  bigint(20)   NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_consignees_name` (`name`)
@@ -211,6 +218,8 @@ CREATE TABLE IF NOT EXISTS `proformas` (
   `consignee_address`  varchar(500)  DEFAULT NULL,
   `consignee_postal`   varchar(32)   DEFAULT NULL,
   `consignee_email`    varchar(255)  DEFAULT NULL,
+  `consignee_phone`    varchar(32)   DEFAULT NULL,
+  `consignee_commercial_code` varchar(64) DEFAULT NULL,
   `date`               date          NOT NULL,
   `currency`           char(3)       NOT NULL DEFAULT 'USD',
   `incoterm`           varchar(8)    DEFAULT NULL,
@@ -283,9 +292,11 @@ CREATE TABLE IF NOT EXISTS `payments` (
   `note`        varchar(255)  DEFAULT NULL,
   `recorded_by` varchar(64)   DEFAULT NULL,
   `created_at`  bigint(20)    NOT NULL,
+  `instalment_id` varchar(40) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_payments_proforma` (`proforma_id`),
   KEY `idx_payments_date` (`date`),
+  KEY `idx_payments_instalment` (`instalment_id`),
   CONSTRAINT `fk_payments_proforma` FOREIGN KEY (`proforma_id`) REFERENCES `proformas` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -305,7 +316,11 @@ CREATE TABLE IF NOT EXISTS `bols` (
   `draft_sent_at`       bigint(20)  DEFAULT NULL,
   `draft_approved_at`   bigint(20)  DEFAULT NULL,
   `draft_approved_by`   varchar(64) DEFAULT NULL,
+  `quantity`            decimal(16,3) DEFAULT NULL,
+  `docs`                json        DEFAULT NULL,
   PRIMARY KEY (`id`),
+  KEY `idx_bols_ci_no` (`ci_no`),
+  KEY `idx_bols_pl_no` (`pl_no`),
   KEY `idx_bols_proforma` (`proforma_id`),
   KEY `idx_bols_arrival` (`arrival`),
   KEY `idx_bols_shipped` (`shipped`),
@@ -313,19 +328,37 @@ CREATE TABLE IF NOT EXISTS `bols` (
   CONSTRAINT `fk_bols_proforma` FOREIGN KEY (`proforma_id`) REFERENCES `proformas` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `proforma_dues` (
+  `id`          varchar(40)   NOT NULL,
+  `proforma_id` varchar(40)   NOT NULL,
+  `ins_id`      varchar(40)   NOT NULL,
+  `bol_id`      varchar(40)   NOT NULL DEFAULT '',
+  `type`        varchar(16)   NOT NULL,
+  `due`         date          DEFAULT NULL,
+  `amount`      decimal(16,2) NOT NULL DEFAULT '0.00',
+  `gap`         decimal(16,2) NOT NULL DEFAULT '0.00',
+  `waived`      tinyint(1)    NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_dues_proforma` (`proforma_id`),
+  KEY `idx_dues_due` (`due`),
+  CONSTRAINT `fk_dues_proforma` FOREIGN KEY (`proforma_id`) REFERENCES `proformas` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `attachments` (
   `id`         varchar(40)  NOT NULL,
   `owner`      enum('issuer','proforma','payment','bol') NOT NULL,
   `owner_id`   varchar(40)  NOT NULL,
-  `kind`       enum('logo','stamp','receipt','approved','bol') NOT NULL,
+  `kind`       enum('logo','stamp','receipt','approved','bol','ci','pl','coo','insurance','inspection','other') NOT NULL,
   `name`       varchar(255) NOT NULL,
-  `mime`       varchar(64)  NOT NULL,
+  `mime`       varchar(100) NOT NULL,
   `size`       int(11)      NOT NULL,
   `data`       mediumblob   NOT NULL,
   `created_by` varchar(64)  DEFAULT NULL,
   `created_at` bigint(20)   NOT NULL,
+  `deleted_at` bigint(20)   DEFAULT NULL,
+  `deleted_by` varchar(64)  DEFAULT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_attachments_owner_kind` (`owner`,`owner_id`,`kind`)
+  KEY `idx_attachments_owner` (`owner`,`owner_id`,`kind`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `presets` (
@@ -397,7 +430,8 @@ ALTER TABLE `contacts`
 -- ---------------------------------------------------------------------------
 INSERT INTO `categories` (`id`, `name`, `is_custom`, `created_at`) VALUES
   ('CAT-chempoly', 'Chemical/Polymer', 0, UNIX_TIMESTAMP(NOW()) * 1000),
-  ('CAT-solar',    'Solar',           0, UNIX_TIMESTAMP(NOW()) * 1000)
+  ('CAT-solar',    'Solar',           0, UNIX_TIMESTAMP(NOW()) * 1000),
+  ('CAT-documents', CONVERT(UNHEX('D8A7D8B3D986D8A7D8AF') USING utf8mb4), 1, UNIX_TIMESTAMP(NOW()) * 1000)
 ON DUPLICATE KEY UPDATE `name` = `name`;
 
 -- No seed contacts/products/users — create your first login with

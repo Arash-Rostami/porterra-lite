@@ -56,3 +56,6 @@ next-env.d.ts
 
 # prototype with real customer data (kept outside the repo)
 /public/panel_mostaqel_moshtarian.html
+
+# local hook review log
+/.claude/review.log

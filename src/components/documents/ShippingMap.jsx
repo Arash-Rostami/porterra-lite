@@ -7,11 +7,12 @@ import KpiCards from '../dashboard/KpiCards.jsx';
 import Dropdown from '../ui/Dropdown.jsx';
 import DateField from '../ui/DateField.jsx';
 import Pagination, { paginate } from '../ui/Pagination.jsx';
-import { DownloadIcon, MinusIcon, PlusIcon, SearchIcon, TrashIcon } from '../ui/Icon.jsx';
+import { MinusIcon, PlusIcon, SearchIcon } from '../ui/Icon.jsx';
+import { ClearFilterButton, ExportButton } from '../ui/ListControls.jsx';
 import { toast } from '../ui/Toast.jsx';
 import { useUiStore } from '../../lib/uiStore.js';
 import { summaryAction } from '../../lib/documents/api.js';
-import { cleanErr, isoDisplay } from '../../lib/documents/format.js';
+import { SHIP_BADGES, cleanErr, isoDisplay } from '../../lib/documents/format.js';
 import { FX_DEFAULT, todayIso } from '../../lib/documents/rules.js';
 import { FILTERS, PORTS, STATE_BADGES, buildItems, needCards, routesOf, unmappedCount, visibleItems } from '../../lib/documents/ports.js';
 import { useDocSettings, useRemoteList } from './hooks.js';
@@ -111,7 +112,7 @@ export default function ShippingMap({ initial, issuers, experts, initialFilter =
             <span>تا</span>
             <DateField className="crm-input crm-mono" value={to} onChange={setFilterPage(setTo)} />
           </div>
-          <button type="button" className="crm-suggest-clear-mini" title="پاک کردن" aria-label="پاک کردن" onClick={reset}><TrashIcon /></button>
+          <ClearFilterButton onClick={reset} />
           <div className="crm-table-actions">
             <button type="button" className="crm-theme-toggle" title="کوچک‌نمایی" aria-label="کوچک‌نمایی" onClick={() => zoom('out')}><MinusIcon /></button>
             <button type="button" className="crm-theme-toggle" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی" onClick={() => zoom('in')}><PlusIcon /></button>
@@ -129,7 +130,7 @@ export default function ShippingMap({ initial, issuers, experts, initialFilter =
         <div className="crm-section-title-row">
           <div className="crm-section-title">{route ? `مسیر ${PORTS[route.from].fa} به ${PORTS[route.to].fa}` : port ? `بندر ${PORTS[port.id].fa}` : 'محموله‌ها'}</div>
           <span className="crm-result-count">{shown.length.toLocaleString('en-US')} مورد{total > rows.length ? ` · فقط ${rows.length.toLocaleString('en-US')} ردیف نخست بارگذاری شد` : ''}</span>
-          <button type="button" className="crm-export-btn" disabled={!shown.length || failed} onClick={exportShown}><DownloadIcon />خروجی اکسل</button>
+          <ExportButton disabled={!shown.length || failed} onClick={exportShown} />
         </div>
         <div className="crm-table-wrap">
           <table className="crm-table">
@@ -144,7 +145,7 @@ export default function ShippingMap({ initial, issuers, experts, initialFilter =
                   <td><b className="crm-mono" dir="ltr">{it.row.number}</b></td>
                   <td><span className="crm-company-text">{it.row.buyer}</span></td>
                   <td>
-                    <span className={`crm-status-badge ${STATE_BADGES[it.state]}`}>{it.label}</span>
+                    <span className={`crm-status-badge ${SHIP_BADGES[it.label] || STATE_BADGES[it.state]}`}>{it.label}</span>
                     {it.late && <> <span className="crm-status-badge -fail">دیرکرد</span></>}
                     {it.overdue && <> <span className="crm-status-badge -fail">معوق مالی</span></>}
                   </td>

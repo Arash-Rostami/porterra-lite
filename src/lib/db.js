@@ -15,7 +15,7 @@ const cfg = {
   database: process.env.MYSQL_DATABASE || 'porterra-lite',
   charset: 'utf8mb4',
   waitForConnections: true,
-  connectionLimit: 10,
+  connectionLimit: Number(process.env.DB_POOL) > 0 ? Number(process.env.DB_POOL) : 10,
   enableKeepAlive: true,
 };
 

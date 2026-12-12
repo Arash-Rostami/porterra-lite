@@ -25,9 +25,10 @@ export default function Header({ counts, dark, onToggleTheme }) {
   const inDocs = Utils.inDocsView(pathname, currentUser);
   const canSwitch = Utils.hasAccess(currentUser, 'crm') && Utils.hasAccess(currentUser, 'documents');
   const openSearch = useCallback(() => {
-    if (pathname === '/documents/assistant') document.getElementById('docsAssistantInput')?.focus();
-    else router.push('/documents/assistant');
-  }, [pathname, router]);
+    const input = document.getElementById('docsAssistantInput');
+    if (input) input.focus();
+    else router.push('/documents?tab=assistant');
+  }, [router]);
   useEffect(() => {
     if (!inDocs) return;
     const onKey = (e) => {

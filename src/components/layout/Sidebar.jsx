@@ -20,9 +20,6 @@ const LINK_GROUPS = [
       { href: '/leads', label: 'سرنخ‌ها', icon: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v16" /></> },
       { href: '/customers', label: 'مشتریان', icon: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="m22 21-3-3 3-3" /><path d="M15 18h7" /></> },
       { href: '/inquiries', label: 'استعلام‌ها', icon: <><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" /><circle cx="7.5" cy="7.5" r="0.75" fill="currentColor" /></> },
-      { href: '/suggestions', label: 'پیگیری‌ها', icon: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></> },
-      { href: '/messages', label: 'پیام‌رسان', icon: <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></> },
-      { href: '/calendar', label: 'تقویم', icon: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></> },
     ],
   },
   {
@@ -47,9 +44,7 @@ const DOCUMENT_GROUPS = [
   {
     label: null,
     links: [
-      { href: '/documents/overview', label: 'نمای کلی', icon: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v16" /></> },
       { href: '/documents', label: 'داشبورد', icon: <path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z" /> },
-      { href: '/documents/my', label: 'داشبورد من', icon: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></> },
     ],
   },
   {
@@ -57,11 +52,9 @@ const DOCUMENT_GROUPS = [
     links: [
       { href: '/documents/proformas', label: 'پیش‌فاکتورها', icon: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /><path d="M9 13h6M9 17h6" /></> },
       { href: '/documents/consignees', label: 'گیرندگان', icon: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></> },
-      { href: '/documents/calendar', label: 'تقویم', icon: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></> },
+      { href: '/documents/products', label: 'محصولات اسناد', icon: <><path d="M21 8 12 3 3 8v8l9 5 9-5z" /><path d="m3 8 9 5 9-5M12 13v8" /></> },
       { href: '/documents/map', label: 'نقشه حمل', icon: <><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></> },
       { href: '/documents/tariff', label: 'تعرفه گمرکی', icon: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v16" /></> },
-      { href: '/documents/assistant', label: 'دستیار', icon: <><circle cx="12" cy="12" r="9" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></> },
-      { href: '/documents/messages', label: 'پیام‌رسان', icon: <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></> },
     ],
   },
   {
@@ -116,7 +109,7 @@ export default function Sidebar({ dark }) {
 
   const collapseBtn = (
     <button type="button" className={`crm-sidebar-collapse-btn${collapsed ? ' -collapsed' : ''}`} onClick={toggleCollapsed} title={collapsed ? 'باز کردن منو' : 'جمع کردن منو'}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: collapsed ? 'rotate(180deg)' : 'none' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: collapsed ? 'none' : 'rotate(180deg)' }}>
         <path d="M15 6l-6 6 6 6" />
       </svg>
     </button>

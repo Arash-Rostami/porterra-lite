@@ -2,6 +2,7 @@
 import { useMemo } from 'react';
 import MessengerPanel from '../messages/MessengerPanel.jsx';
 import { useProformaPicker } from './hooks.js';
+import usePreviews from './EntityPreview.jsx';
 
 export default function DocumentsMessenger({ experts }) {
   const picker = useProformaPicker();
@@ -14,5 +15,5 @@ export default function DocumentsMessenger({ experts }) {
     onChange: picker.onChange,
   };
 
-  return <MessengerPanel channel="documents" people={people} subject={subject} />;
+  return <MessengerPanel channel="documents" people={people} subject={subject} usePreviews={usePreviews} />;
 }

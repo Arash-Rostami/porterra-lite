@@ -67,7 +67,7 @@ export default function NotificationsBell() {
   const latestComment = inDocs ? null : findLatestComment(companyMeta, records);
 
   function goTo(id, tab, sub) {
-    if (id === '#documents') router.push('/documents/messages');
+    if (id === '#documents') router.push('/documents?tab=messages');
     else if (id === null) router.push('/messages');
     else if (tab === 'proforma') router.push('/documents/proformas/' + encodeURIComponent(id) + (sub ? '?tab=' + sub : ''));
     else openProfile(id, false, tab);

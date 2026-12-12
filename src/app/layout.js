@@ -6,6 +6,8 @@ import './globals.css';
 
 const PALETTE_SCRIPT = `(function(){try{var t=localStorage.getItem(${JSON.stringify(PALETTE_STORAGE_KEY)});if(${JSON.stringify(PALETTES.map((p) => p.key))}.indexOf(t)>-1)document.documentElement.dataset.theme=t}catch(e){}})()`;
 
+const BOOT_SCRIPT = `(function(){try{if(!sessionStorage.getItem('porterra_loaded')&&location.pathname!=='/login')document.documentElement.dataset.boot='1'}catch(e){}})()`;
+
 function lastBuildDate() {
   try {
     return statSync(join(process.cwd(), '.next', 'BUILD_ID')).mtime.toISOString();
@@ -39,6 +41,7 @@ export default function RootLayout({ children }) {
       <html lang="fa" dir="rtl" data-theme={DEFAULT_PALETTE} suppressHydrationWarning>
       <body suppressHydrationWarning>
       <script dangerouslySetInnerHTML={{ __html: PALETTE_SCRIPT }} />
+      <script dangerouslySetInnerHTML={{ __html: BOOT_SCRIPT }} />
       <AppShell>{children}</AppShell>
       </body>
       </html>

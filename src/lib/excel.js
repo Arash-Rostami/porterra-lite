@@ -1,7 +1,7 @@
 import Utils from './utils.js';
 import { coordLabel, coordCodeFromLabel, effectiveResult, TEMP_OPTS } from './filters.js';
 import { companyKey } from './companies.js';
-import { expertName, statusBadge, transportLabel } from './documents/format.js';
+import { expertName, payBadge, shipBadge, statusBadge, transportLabel } from './documents/format.js';
 
 const IMPORT_ALIASES = {
   coordinator: ['coordinator', 'کارشناس', 'هماهنگ کننده', 'هماهنگ\u200cکننده'],
@@ -69,8 +69,8 @@ const hasNot = (v) => (v ? 'دارد' : 'ندارد');
 function proformaSheets(records, experts) {
   const sheets = [{
     name: 'پیش‌فاکتورها',
-    rows: [['شماره پیش‌فاکتور', 'تاریخ', 'شرکت', 'خریدار', 'کالا', 'مقدار', 'مبلغ', 'ارز', 'وضعیت', 'درصد پیش‌پرداخت', 'پرداخت‌شده', 'مانده قابل تسویه', 'ثبت‌کننده', 'کارشناس پرونده', 'تصمیم‌گیرنده', 'علت رد']]
-      .concat(records.map((r) => [r.number, r.date, r.issuerName, r.buyer, r.goods, r.quantity, r.total, r.currency, statusBadge(r).text, r.advancePct ?? '', r.paid, r.remaining, expertName(experts, r.issuedBy), expertName(experts, r.expert || r.issuedBy), r.decidedBy || '', r.rejectReason || ''])),
+    rows: [['شماره پیش‌فاکتور', 'تاریخ', 'شرکت', 'خریدار', 'کالا', 'مقدار', 'مبلغ', 'ارز', 'وضعیت', 'درصد پیش‌پرداخت', 'پرداخت‌شده', 'مانده قابل تسویه', 'ثبت‌کننده', 'کارشناس پرونده', 'تصمیم‌گیرنده', 'علت رد', 'وضعیت پرداخت', 'وضعیت محموله']]
+      .concat(records.map((r) => [r.number, r.date, r.issuerName, r.buyer, r.goods, r.quantity, r.total, r.currency, statusBadge(r).text, r.advancePct ?? '', r.paid, r.remaining, expertName(experts, r.issuedBy), expertName(experts, r.expert || r.issuedBy), r.decidedBy || '', r.rejectReason || '', (payBadge(r) || {}).text || '', (shipBadge(r) || {}).text || ''])),
   }];
   const detailed = records.filter((r) => Array.isArray(r.items));
   if (!detailed.length) return sheets;
@@ -120,7 +120,7 @@ export async function saveSheet(rows, sheet, name, format = 'xlsx') {
 }
 
 export const exportConsigneesToExcel = (rows) => saveSheet(
-  [['نام', 'شناسه ملی/ثبت', 'ایمیل', 'کد پستی', 'نشانی', 'تاریخ ثبت']].concat(rows.map((c) => [c.name, c.nationalId || '', c.email || '', c.postal || '', c.address || '', c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Tehran' }) : ''])),
+  [['نام', 'شناسه ملی/ثبت', 'کد تجاری', 'ایمیل', 'تلفن', 'کد پستی', 'نشانی', 'تاریخ ثبت']].concat(rows.map((c) => [c.name, c.nationalId || '', c.commercialCode || '', c.email || '', c.phone || '', c.postal || '', c.address || '', c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Tehran' }) : ''])),
   'گیرندگان',
   'گیرندگان',
 );

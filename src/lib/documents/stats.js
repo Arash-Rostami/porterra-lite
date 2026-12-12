@@ -1,7 +1,7 @@
 import { FA_MONTHS, JALALI_MONTHS, gregorianToJalali } from '../calendar.js';
 import Utils from '../utils.js';
-import { AGE_BUCKETS, todayIso } from './rules.js';
-import { money } from './format.js';
+import { AGE_BUCKETS, SHIPMENT_STATUSES, addDays, todayIso } from './rules.js';
+import { KIND_STYLE, STRIP_STEPS, TASK_KINDS, money } from './format.js';
 
 export const AGING_LABELS = AGE_BUCKETS;
 
@@ -43,8 +43,6 @@ export function kpiItems({ totals: t, paid30 }, { decider = false, dueReminders 
 
 export const NO_REMINDERS = [];
 
-export const myUrgentParams = (expertKey) => ({ view: 'rows', urgent: '1', expert: expertKey, size: 200, sort: 'odDays', dir: 'desc' });
-
 export function dueReminders(reminders, user, today) {
   const code = user && user.agentCode;
   if (!code) return NO_REMINDERS;
@@ -53,13 +51,53 @@ export function dueReminders(reminders, user, today) {
 
 export const count = (n) => (n || 0).toLocaleString('en-US');
 
-export function myKpiItems({ totals: t = {} } = {}, { tasks = 0 } = {}) {
+export function myKpiItems({ totals: t = {} } = {}, expert = '') {
+  const who = expert ? `&expert=${encodeURIComponent(expert)}` : '';
   return [
-    { key: 'tasks', label: 'کارهای امروز', value: tasks, cls: '-amber' },
-    { key: 'mine', label: 'پرونده‌های من', value: t.n || 0, sub: `${count(t.pending)} در انتظار تأیید` },
-    { key: 'usdRem', label: 'مانده (USD)', value: Math.round(t.usdRem || 0), cls: '-amber' },
-    { key: 'usdOverdue', label: 'معوق (USD)', value: Math.round(t.usdOverdue || 0), cls: '-amber', sub: `${count(t.overdue)} پیش‌فاکتور معوق` },
+    { key: 'open', label: 'پرونده‌های در جریان', value: t.open || 0, sub: `${count(t.pending)} در انتظار تأیید`, target: `/documents/proformas?status=approved&pay=none,adv,part,overdue${who}` },
+    { key: 'usdRem', label: 'مانده (USD)', value: Math.round(t.usdRem || 0), cls: '-amber', target: '/documents/customers?state=debt' },
+    { key: 'usdOverdue', label: 'معوق (USD)', value: Math.round(t.usdOverdue || 0), cls: '-amber', sub: `${count(t.overdue)} پیش‌فاکتور معوق`, target: `/documents/proformas?pay=overdue${who}` },
+    { key: 'transit', label: 'پرونده‌های در راه', value: t.transitCases || 0, sub: `${count(t.shipLate)} پرونده با تأخیر`, target: `/documents/proformas?ship=${encodeURIComponent(SHIPMENT_STATUSES[2])}${who}` },
   ];
+}
+
+const SEVERITY_RANK = { urgent: 0, today: 1, info: 2 };
+
+export function taskList(rows, due, admin, today = todayIso()) {
+  const server = (rows || []).filter((t) => TASK_KINDS[t.kind] && (admin || !TASK_KINDS[t.kind].admin)).map((t) => ({ ...t, key: `${t.kind}:${t.proformaId}` }));
+  const manual = due.map((r) => ({ key: `reminder:${r.id}`, kind: 'reminder', severity: r.dueDate < today ? 'urgent' : 'today', proformaId: r.ref, number: r.company, reminder: r }));
+  return [...manual, ...server].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+}
+
+export const taskSummary = (list, open) => `${count(list.filter((t) => t.severity === 'urgent').length)} کار فوری و ${count(open)} پرونده در جریان`;
+
+export function weekReminders(reminders, user, today = todayIso()) {
+  const code = user && user.agentCode;
+  const to = addDays(today, 7);
+  return code ? (reminders || NO_REMINDERS).filter((r) => !r.done && r.ref && r.forAgent === code && r.dueDate > today && r.dueDate <= to) : NO_REMINDERS;
+}
+
+const WEEK_KINDS = ['dueAdv', 'dueBal', 'arrival', 'bolArrival'];
+
+export function weekItems(events, reminders, today = todayIso()) {
+  const style = KIND_STYLE.reminder;
+  const fromEvents = pickEvents(eventsOf(events, today), WEEK_KINDS).map((e) => ({ key: e.id, date: e.date, tone: e.tone, title: e.title, sub: e.sub, id: e.proformaId }));
+  const fromReminders = reminders.map((r) => ({ key: `reminder:${r.id}`, date: r.dueDate, tone: style.tone, title: `${style.label} ${r.company}`, sub: r.text || '', id: r.ref }));
+  return [...fromEvents, ...fromReminders].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+export function kanbanColumns(rows) {
+  const cols = STRIP_STEPS.map((label) => ({ label, items: [] }));
+  for (const p of rows || []) cols[p.strip.findLastIndex((s) => s.done)].items.push(p);
+  return cols;
+}
+
+export const payPercent = (p) => (p.total > 0 ? Math.max(0, Math.min(100, Math.round((p.paid / p.total) * 100))) : 0);
+
+export function groupByBuyer(rows) {
+  const by = new Map();
+  for (const p of rows || []) by.set(p.buyer, [...(by.get(p.buyer) || []), p]);
+  return [...by].map(([buyer, items]) => ({ buyer, items }));
 }
 
 const STATUS_CARDS = [
@@ -71,16 +109,9 @@ const STATUS_CARDS = [
 
 export const statusKpiItems = (t = {}) => STATUS_CARDS.map((c) => ({ ...c, value: t[c.key] || 0, target: `/documents/proformas?status=${c.key}` }));
 
-export const EVENT_TITLES = {
-  pi: 'صدور پیش‌فاکتور',
-  arrival: 'رسیدن پیش‌فاکتور',
-  shipment: 'بارگیری',
-  bolArrival: 'رسیدن بارنامه',
-  received: 'دریافتی',
-  dueAdv: 'سررسید پیش‌پرداخت',
-  dueBal: 'سررسید مانده',
-};
-const EVENT_TONES = { pi: '-none', arrival: '-success', shipment: '-progress', bolArrival: '-success', received: '-success' };
+export const EVENT_TITLES = Object.fromEntries(Object.entries(KIND_STYLE).map(([k, v]) => [k, v.label]));
+const DUE_KINDS = ['dueAdv', 'dueBal'];
+const BOL_KINDS = ['shipment', 'bolArrival'];
 
 export function pickEvents(rows, kinds, q) {
   const tokens = Utils.normText(q || '').split(' ').filter(Boolean);
@@ -121,12 +152,41 @@ export function monthTotals(days, calendar) {
   return [...acc.values()].sort((a, b) => (a.key < b.key ? 1 : -1));
 }
 
-export const eventsOf = (rows, today = todayIso()) => rows.map((e, i) => ({
-  id: `${e.kind}:${e.proformaId}:${e.date}:${i}`,
-  proformaId: e.proformaId,
-  date: e.date,
-  title: `${EVENT_TITLES[e.kind]} ${e.number}`,
-  sub: [e.buyer, e.label, e.amount != null && `${money(e.amount)} ${e.currency}`].filter(Boolean).join(' · '),
-  tone: EVENT_TONES[e.kind] || (e.date < today ? '-fail' : '-warn'),
-  owner: e.owner,
-}));
+export function postponeDate(due, today = todayIso()) {
+  const [y, m, d] = (due > today ? due : today).split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
+export function eventsOf(rows, today = todayIso()) {
+  const seen = new Set();
+  const out = [];
+  for (const e of rows) {
+    if (BOL_KINDS.includes(e.kind)) {
+      const key = [e.kind, e.proformaId, e.label, e.date].join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    const due = DUE_KINDS.includes(e.kind);
+    const bol = BOL_KINDS.includes(e.kind) && e.label ? e.label : '';
+    const kind = due && e.date < today ? 'overdue' : e.kind;
+    const style = KIND_STYLE[kind];
+    out.push({
+      id: `${kind}:${e.proformaId}:${e.date}:${out.length}`,
+      proformaId: e.proformaId,
+      date: e.date,
+      kind,
+      due,
+      number: e.number,
+      buyer: e.buyer,
+      amount: e.amount,
+      currency: e.currency,
+      quantity: e.quantity,
+      title: `${EVENT_TITLES[e.kind]} ${bol || e.number}`,
+      sub: [e.buyer, bol ? e.number : e.label, e.amount != null && `${money(e.amount)} ${e.currency}`].filter(Boolean).join(' · '),
+      tone: style ? style.tone : '-warn',
+      icon: style && style.icon,
+      owner: e.owner,
+    });
+  }
+  return out;
+}

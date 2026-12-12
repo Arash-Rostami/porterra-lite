@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import Link from 'next/link';
 import Utils from '../../lib/utils.js';
 import { EXAMPLES, HELP_GROUPS, TEMPLATES } from '../../lib/documents/assistant.js';
-import { expertName, isoDisplay, money, statusBadge } from '../../lib/documents/format.js';
+import { SHIP_BADGES, expertName, isoDisplay, money, statusBadge } from '../../lib/documents/format.js';
 import { PORTS, STATE_BADGES } from '../../lib/documents/ports.js';
 import { count } from '../../lib/documents/stats.js';
 import { XIcon } from '../ui/Icon.jsx';
@@ -201,7 +201,7 @@ export function Results({ view, list, idx, experts, calendar, onGo }) {
                 <div className="crm-history-item-top">
                   <b dir="ltr">{o.it.row.number}</b>
                   <span>
-                    <span className={`crm-status-badge ${STATE_BADGES[o.it.state]}`}>{o.it.label}</span>
+                    <span className={`crm-status-badge ${SHIP_BADGES[o.it.label] || STATE_BADGES[o.it.state]}`}>{o.it.label}</span>
                     {o.it.late && <span className="crm-status-badge -fail">دیرکرد</span>}
                   </span>
                 </div>

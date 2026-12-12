@@ -7,6 +7,7 @@ import { useStore } from '../../lib/store.js';
 import { canAmend } from '../../lib/documents/rules.js';
 import { loadDocSettings, saveSettingsAction } from '../../lib/documents/api.js';
 import { cleanErr } from '../../lib/documents/format.js';
+import NumField from './NumField.jsx';
 
 const MAX_CURRENCIES = 20;
 const MAX_MODES = 30;
@@ -21,6 +22,7 @@ export default function DocSettingsModal({ onSaved, onClose }) {
   const [days, setDays] = useState({ advDays: '', balDays: '' });
   const [modes, setModes] = useState('');
   const [receiptRequired, setReceiptRequired] = useState(true);
+  const [scheduleRule, setScheduleRule] = useState(false);
   const user = useStore((s) => s.currentUser);
   const [added, setAdded] = useState({ code: '', rate: '' });
   const [busy, setBusy] = useState(false);
@@ -34,6 +36,7 @@ export default function DocSettingsModal({ onSaved, onClose }) {
         setDays({ advDays: String(s.advDays), balDays: String(s.balDays) });
         setModes(s.transportModes.join('\n'));
         setReceiptRequired(s.receiptRequired !== false);
+        setScheduleRule(s.scheduleRule === true);
       })
       .catch((err) => {
         if (!live) return;
@@ -71,7 +74,7 @@ export default function DocSettingsModal({ onSaved, onClose }) {
     if (transportModes.some((m) => m.length > 64)) { toast('نام هر روش حمل حداکثر ۶۴ نویسه است'); return; }
     setBusy(true);
     try {
-      await saveSettingsAction({ fx, advDays, balDays, transportModes, receiptRequired });
+      await saveSettingsAction({ fx, advDays, balDays, transportModes, receiptRequired, ...(canAmend(user) ? { scheduleRule } : {}) });
       toast('تنظیمات ذخیره شد');
       onSaved();
       onClose();
@@ -98,7 +101,7 @@ export default function DocSettingsModal({ onSaved, onClose }) {
             {rows.map(([code, rate]) => (
               <div key={code} className="crm-field -solo">
                 <label>۱ دلار = ؟ <span dir="ltr">{code}</span></label>
-                <input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={rate} onChange={(e) => setRate(code, e.target.value)} disabled={code === 'USD'} />
+                <NumField value={rate} onChange={(e) => setRate(code, e.target.value)} disabled={code === 'USD'} />
               </div>
             ))}
           </div>
@@ -109,7 +112,7 @@ export default function DocSettingsModal({ onSaved, onClose }) {
             </div>
             <div className="crm-field">
               <label>نرخ (در هر ۱ دلار)</label>
-              <input className="crm-input crm-mono" dir="ltr" type="number" step="any" min="0" value={added.rate} onChange={(e) => setAdded((s) => ({ ...s, rate: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') addCurrency(); }} />
+              <NumField value={added.rate} onChange={(e) => setAdded((s) => ({ ...s, rate: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') addCurrency(); }} />
             </div>
             <div className="crm-field -solo">
               <button type="button" className="crm-btn-ghost" onClick={addCurrency}><PlusIcon />افزودن ارز</button>
@@ -118,11 +121,11 @@ export default function DocSettingsModal({ onSaved, onClose }) {
           <div className="crm-form-grid">
             <div className="crm-field">
               <label>مهلت پیش‌پرداخت (روز)</label>
-              <input className="crm-input crm-mono" dir="ltr" type="number" step="1" min="1" max="3650" value={days.advDays} onChange={(e) => setDays((s) => ({ ...s, advDays: e.target.value }))} />
+              <NumField value={days.advDays} onChange={(e) => setDays((s) => ({ ...s, advDays: e.target.value }))} />
             </div>
             <div className="crm-field">
               <label>مهلت تسویه مانده (روز)</label>
-              <input className="crm-input crm-mono" dir="ltr" type="number" step="1" min="1" max="3650" value={days.balDays} onChange={(e) => setDays((s) => ({ ...s, balDays: e.target.value }))} />
+              <NumField value={days.balDays} onChange={(e) => setDays((s) => ({ ...s, balDays: e.target.value }))} />
             </div>
             <div className="crm-field -solo">
               <label>روش‌های حمل اضافی</label>
@@ -135,6 +138,15 @@ export default function DocSettingsModal({ onSaved, onClose }) {
               </label>
               <div className="crm-required-note">{canAmend(user) ? 'اگر روشن باشد، بدون بارگذاری فیش نمی‌توان پرداخت ثبت کرد. اگر خاموش باشد، فیش اختیاری است.' : 'این گزینه را فقط مدیر سیستم می‌تواند تغییر دهد.'}</div>
             </div>
+            {canAmend(user) && (
+              <div className="crm-field -span3">
+                <label className="crm-check-row">
+                  <input type="checkbox" checked={scheduleRule} onChange={(e) => setScheduleRule(e.target.checked)} />
+                  <span>قانون جدید سررسید (برنامه پرداخت)</span>
+                </label>
+                <div className="crm-required-note">تا زمانی که خاموش است، محاسبه معوقات مانند قبل است</div>
+              </div>
+            )}
           </div>
         </>
       )}

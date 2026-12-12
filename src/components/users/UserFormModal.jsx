@@ -46,6 +46,7 @@ export default function UserFormModal({ open, user, currentUserId, isElevated, d
   function submit() {
     if (!f.username.trim()) { toast('نام کاربری الزامی است'); return; }
     if (!isEdit && !f.password) { toast('گذرواژه الزامی است'); return; }
+    if (f.email.trim() && (!isEdit || f.email.trim() !== (user?.email || '')) && !/.+@.+\..+/.test(f.email.trim())) { toast('ایمیل نامعتبر است'); return; }
     if (isEdit) {
       const patch = fieldsLocked
         ? { email: f.email.trim() }

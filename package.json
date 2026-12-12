@@ -12,7 +12,10 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test tests/",
-    "db:create-user": "node --env-file=.env.local scripts/create-user.mjs"
+    "db:create-user": "node --env-file=.env.local scripts/create-user.mjs",
+    "db:schedule-report": "node --env-file=.env.local scripts/schedule-report.mjs",
+    "db:product-report": "node --env-file=.env.local scripts/product-report.mjs",
+    "db:schedule-backfill": "node --env-file=.env.local scripts/schedule-backfill.mjs"
   },
   "dependencies": {
     "chart.js": "^4.4.0",

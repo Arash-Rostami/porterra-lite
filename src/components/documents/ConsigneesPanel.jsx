@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
-import { PencilIcon, TrashIcon, PlusIcon, DownloadIcon, ArrowsUpDownIcon } from '../ui/Icon.jsx';
+import { PencilIcon, TrashIcon } from '../ui/Icon.jsx';
+import { AddButton, ClearFilterButton, ExportButton, SortMark } from '../ui/ListControls.jsx';
 import DateField from '../ui/DateField.jsx';
 import { toast } from '../ui/Toast.jsx';
 import { confirm } from '../../lib/confirm.js';
@@ -62,7 +63,7 @@ export default function ConsigneesPanel({ initial }) {
     setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'created' ? 'desc' : 'asc' }));
     setPage(1);
   };
-  const sortMark = (key) => (sort.key === key ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : <ArrowsUpDownIcon width={11} height={11} className="crm-sort-hint-icon" />);
+  const sortMark = (key) => <SortMark active={sort.key === key} asc={sort.dir === 'asc'} />;
 
   async function exportList() {
     if (exporting) return;
@@ -117,10 +118,6 @@ export default function ConsigneesPanel({ initial }) {
         <div className="crm-section-title-row">
           <div className="crm-section-title">گیرندگان</div>
           <span className="crm-result-count">{data.total.toLocaleString('en-US')} گیرنده</span>
-          <div className="crm-table-actions">
-            <button type="button" className="crm-export-btn" onClick={exportList} disabled={exporting || stale}><DownloadIcon />خروجی اکسل</button>
-            <button type="button" className="crm-btn-primary" onClick={() => setModal({ consignee: null })}><PlusIcon />افزودن گیرنده</button>
-          </div>
         </div>
         <div className="crm-toolbar">
           <input className="crm-input crm-search-input -compact" maxLength={100} value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="جست‌وجوی نام، شناسه یا ایمیل گیرنده..." />
@@ -129,7 +126,11 @@ export default function ConsigneesPanel({ initial }) {
             <span>تا</span>
             <DateField className="crm-input crm-mono" value={range.to} onChange={setBound('to')} />
           </div>
-          {filterActive && <button type="button" className="crm-suggest-clear-mini" title="پاک کردن" aria-label="پاک کردن" onClick={clearFilters}><TrashIcon /></button>}
+          {filterActive && <ClearFilterButton onClick={clearFilters} />}
+          <div className="crm-table-actions">
+            <ExportButton onClick={exportList} disabled={exporting || stale} />
+            <AddButton onClick={() => setModal({ consignee: null })}>افزودن گیرنده</AddButton>
+          </div>
         </div>
         <div className="crm-table-wrap">
           <table className="crm-table">
@@ -149,7 +150,7 @@ export default function ConsigneesPanel({ initial }) {
                 ? <tr><td colSpan={7}><div className="crm-empty">بارگذاری فهرست ناموفق بود <button type="button" className="crm-btn-ghost" onClick={retry}>تلاش دوباره</button></div></td></tr>
                 : data.consignees.length
                 ? data.consignees.map((c) => <Row key={c.id} c={c} isElevated={isElevated} onEdit={(x) => setModal({ consignee: x })} onDelete={handleDelete} />)
-                : <tr><td colSpan={7}><div className="crm-empty">{filterActive ? 'نتیجه‌ای پیدا نشد' : 'گیرنده‌ای ثبت نشده است'}</div></td></tr>}
+                : <tr><td colSpan={7}><div className="crm-empty">{filterActive ? <>نتیجه‌ای پیدا نشد <button type="button" className="crm-btn-ghost" onClick={clearFilters}>پاک کردن فیلترها</button></> : <>هنوز گیرنده‌ای ثبت نشده — <button type="button" className="crm-btn-ghost" onClick={() => setModal({ consignee: null })}>افزودن گیرنده</button></>}</div></td></tr>}
             </tbody>
           </table>
         </div>

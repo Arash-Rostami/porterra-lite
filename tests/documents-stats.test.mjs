@@ -1,12 +1,9 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { count, dueReminders, monthTotals, myKpiItems, myUrgentParams, pickEvents, statusKpiItems, sumByCurrency } from '../src/lib/documents/stats.js';
+import { KIND_STYLE } from '../src/lib/documents/format.js';
+import { count, dueReminders, eventsOf, monthTotals, myKpiItems, pickEvents, postponeDate, statusKpiItems, sumByCurrency, taskList, taskSummary } from '../src/lib/documents/stats.js';
 
 describe('shared helpers', () => {
-  test('myUrgentParams is the exact urgent query', () => {
-    assert.deepEqual(myUrgentParams('K1'), { view: 'rows', urgent: '1', expert: 'K1', size: 200, sort: 'odDays', dir: 'desc' });
-  });
-
   test('count groups digits and treats empty as 0', () => {
     assert.equal(count(1234), '1,234');
     assert.equal(count(undefined), '0');
@@ -87,25 +84,48 @@ describe('monthTotals', () => {
   });
 });
 
-const totals = { n: 10, approved: 5, pending: 3, rejected: 1, cancelled: 1, usdRem: 1234.6, usdOverdue: 99.4, overdue: 2 };
+const totals = { n: 10, approved: 5, pending: 3, rejected: 1, cancelled: 1, usdRem: 1234.6, usdOverdue: 99.4, overdue: 2, open: 4, transit: 7, transitCases: 6, shipLate: 2 };
 
 describe('myKpiItems', () => {
-  const items = myKpiItems({ totals }, { tasks: 7 });
+  const items = myKpiItems({ totals });
 
-  test('four cards, none clickable', () => {
+  test('four clickable cards', () => {
     assert.equal(items.length, 4);
-    assert.ok(items.every((i) => !('target' in i)));
+    assert.ok(items.every((i) => i.target.startsWith('/documents/')));
   });
 
   test('values and sub texts', () => {
-    assert.deepEqual(items.map((i) => i.value), [7, 10, 1235, 99]);
-    assert.equal(items[1].sub, '3 در انتظار تأیید');
-    assert.equal(items[3].sub, '2 پیش‌فاکتور معوق');
+    assert.deepEqual(items.map((i) => i.value), [4, 1235, 99, 6]);
+    assert.equal(items[0].sub, '3 در انتظار تأیید');
+    assert.equal(items[2].sub, '2 پیش‌فاکتور معوق');
+    assert.equal(items[3].sub, '2 پرونده با تأخیر');
   });
 
   test('missing input does not throw', () => {
     assert.deepEqual(myKpiItems({}).map((i) => i.value), [0, 0, 0, 0]);
-    assert.equal(myKpiItems(undefined, undefined).length, 4);
+    assert.equal(myKpiItems(undefined).length, 4);
+  });
+});
+
+describe('taskList', () => {
+  const rows = [
+    { kind: 'bolDocs', severity: 'info', proformaId: 'P1', n: 1 },
+    { kind: 'minorGap', severity: 'info', proformaId: 'P2', amount: 5, currency: 'USD' },
+    { kind: 'overdue', severity: 'urgent', proformaId: 'P3', amount: 9, currency: 'USD', days: 4 },
+    { kind: 'unknown', severity: 'urgent', proformaId: 'P4' },
+  ];
+  const due = [{ id: 'R1', ref: 'P5', company: 'c', dueDate: '2026-01-09' }, { id: 'R2', ref: 'P6', company: 'c', dueDate: '2026-01-10' }];
+
+  test('admin-only kinds and unknown kinds are dropped for non-admins', () => {
+    assert.deepEqual(taskList(rows, [], false, '2026-01-10').map((t) => t.kind), ['overdue', 'bolDocs']);
+    assert.deepEqual(taskList(rows, [], true, '2026-01-10').map((t) => t.kind), ['overdue', 'bolDocs', 'minorGap']);
+  });
+
+  test('reminders: overdue is urgent, due today is today; sorted by severity; summary counts urgent', () => {
+    const list = taskList(rows, due, false, '2026-01-10');
+    assert.deepEqual(list.map((t) => t.severity), ['urgent', 'urgent', 'today', 'info']);
+    assert.equal(new Set(list.map((t) => t.key)).size, list.length);
+    assert.equal(taskSummary(list, 1234), '2 کار فوری و 1,234 پرونده در جریان');
   });
 });
 
@@ -147,5 +167,34 @@ describe('dueReminders', () => {
     assert.deepEqual(dueReminders([base], null, today), []);
     assert.deepEqual(dueReminders([base], {}, today), []);
     assert.deepEqual(dueReminders(undefined, user, today), []);
+  });
+});
+
+describe('eventsOf', () => {
+  const bol = (label, date = '2026-12-03') => ({ kind: 'bolArrival', proformaId: 'P1', number: 'PI-1', buyer: 'Alpha', label, date, amount: null, currency: 'USD' });
+
+  test('identical BOL events collapse, different BOLs and every payment stay', () => {
+    const pay = (amount) => ({ kind: 'received', proformaId: 'P1', number: 'PI-1', label: '', date: '2026-12-03', amount, currency: 'USD' });
+    const out = eventsOf([bol('SP-1'), bol('SP-1'), bol('SP-2'), pay(5), pay(5), pay(6)], '2026-12-10');
+    assert.equal(out.length, 5);
+    assert.deepEqual(out.map((e) => e.id).length, new Set(out.map((e) => e.id)).size);
+  });
+
+  test('title shows the BOL number, payment and arrival tones differ', () => {
+    const [arrival, paid] = eventsOf([bol('SP-1'), { kind: 'received', proformaId: 'P1', number: 'PI-1', date: '2026-12-03', amount: 1, currency: 'USD' }], '2026-12-10');
+    assert.equal(arrival.title, 'رسیدن بارنامه SP-1');
+    assert.notEqual(arrival.tone, paid.tone);
+  });
+
+  test('past due kinds become overdue, upcoming stay due', () => {
+    const due = (date) => ({ kind: 'dueBal', proformaId: 'P1', number: 'PI-1', date, amount: 1, currency: 'USD' });
+    const [late, soon] = eventsOf([due('2026-12-01'), due('2026-12-20')], '2026-12-10');
+    assert.deepEqual([late.kind, late.tone, late.due], ['overdue', KIND_STYLE.overdue.tone, true]);
+    assert.deepEqual([soon.kind, soon.tone], ['dueBal', KIND_STYLE.dueBal.tone]);
+  });
+
+  test('postponeDate moves a past reminder to tomorrow and a future one one day on', () => {
+    assert.equal(postponeDate('2026-12-01', '2026-12-10'), '2026-12-11');
+    assert.equal(postponeDate('2026-12-31', '2026-12-10'), '2027-01-01');
   });
 });

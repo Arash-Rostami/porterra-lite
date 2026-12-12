@@ -14,9 +14,9 @@ export const PATCH = handle(async (req, ctx) => {
 });
 
 export const DELETE = handle(async (req, ctx) => {
-  await requireUser('documents');
+  const user = await requireUser('documents');
   const params = await ctx.params;
   const id = parseOrThrow(Id, params.id);
-  await removeBol(id, parseOrThrow(Id, params.bolId));
+  await removeBol(user, id, parseOrThrow(Id, params.bolId));
   return NextResponse.json({ proforma: await getProforma(id) });
 });

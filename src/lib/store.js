@@ -4,6 +4,7 @@ import Utils from './utils.js';
 import {toast, toastShownRecently} from '../components/ui/Toast.jsx';
 import {setAgentDirectory} from './filters.js';
 import {companyKey} from './companies.js';
+import {friendlyErr} from './errors.js';
 import {initLeadPrefsForUser, resetLeadPrefs} from './leadPrefs.js';
 import {
     addChangeLog as addChangeLogAction,
@@ -98,7 +99,7 @@ function persist(rollback, actionFn) {
             rollback();
             emit();
             if (isUnauthorized(err)) redirectToLogin();
-            else toast('ذخیره ناموفق: ' + (err && err.message ? err.message.replace(/^VALIDATION:\s*/, '') : 'خطا'));
+            else toast('ذخیره ناموفق: ' + friendlyErr(err, 'خطای سرور'));
             return false;
         });
 }

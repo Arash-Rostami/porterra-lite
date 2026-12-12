@@ -1,5 +1,5 @@
 'use client';
-import { useEffect } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { XIcon } from './Icon.jsx';
 
 const WIDTHS = {
@@ -17,19 +17,41 @@ function unlockScroll() {
   if (openCount === 0 && typeof document !== 'undefined') document.documentElement.classList.remove('crm-modal-open');
 }
 
+const stack = [];
+
 export default function Modal({ open, onClose, title, description, width = '3xl', actions, children, className = '' }) {
+  const box = useRef(null);
+  const down = useRef(false);
+  const closeRef = useRef(onClose);
+  const titleId = useId();
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
   useEffect(() => {
     if (!open) return;
     lockScroll();
-    return () => unlockScroll();
+    const token = {};
+    stack.push(token);
+    const prev = document.activeElement;
+    if (box.current && !box.current.contains(prev)) box.current.focus();
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && stack[stack.length - 1] === token) closeRef.current?.();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      stack.splice(stack.indexOf(token), 1);
+      unlockScroll();
+      if (prev && prev.isConnected && typeof prev.focus === 'function') prev.focus();
+    };
   }, [open]);
   if (!open) return null;
   return (
-    <div className="crm-modal-overlay -open" onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
-      <div className={`crm-modal ${className}`} style={{ maxWidth: WIDTHS[width] || WIDTHS['3xl'] }}>
+    <div className="crm-modal-overlay -open" onMouseDown={(e) => { down.current = e.target === e.currentTarget; }} onClick={(e) => { if (down.current && e.target === e.currentTarget) onClose?.(); down.current = false; }}>
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={title ? titleId : undefined} className={`crm-modal ${className}`} style={{ maxWidth: WIDTHS[width] || WIDTHS['3xl'] }}>
         <div className="crm-modal-head">
           <div>
-            <div className="crm-modal-title">{title}</div>
+            <div className="crm-modal-title" id={titleId}>{title}</div>
             {description && <div className="crm-modal-description">{description}</div>}
           </div>
           <button type="button" className="crm-modal-close" aria-label="بستن" onClick={onClose}><XIcon /></button>

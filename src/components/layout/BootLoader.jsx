@@ -8,16 +8,21 @@ const DURATION = 2900;
 const EXIT = 700;
 
 export default function BootLoader() {
-  const [showing, setShowing] = useState(false);
+  const [showing, setShowing] = useState(true);
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
+    if (leaving) delete document.documentElement.dataset.boot;
+  }, [leaving]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (sessionStorage.getItem(SESSION_KEY)) return;
-    // SSR-safe: server always renders null (showing=false); whether to show the loader depends
-    // on sessionStorage, which only exists client-side — must be decided here, not at init.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setShowing(true);
+    if (sessionStorage.getItem(SESSION_KEY)) {
+      delete document.documentElement.dataset.boot;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setShowing(false);
+      return;
+    }
     const exit = setTimeout(() => setLeaving(true), DURATION);
     const unmount = setTimeout(() => {
       setShowing(false);

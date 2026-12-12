@@ -10,6 +10,7 @@ import { coordLabel, coordClass, statusBadgeInfo, scopedCoordOptions, withCurren
 import { companies, isCall } from '../../lib/companies.js';
 import { useStore, custKey, updateRecord, setCompanyTemperature, deleteRecordWithLog, addRecords, addChangeLogEntry, addReminder, getUnifiedFeed, deleteCompany, renameCompany, addRecord } from '../../lib/store.js';
 import { confirm } from '../../lib/confirm.js';
+import { friendlyErr } from '../../lib/errors.js';
 import { toast } from '../ui/Toast.jsx';
 import { CheckIcon, XCircleIcon, PlusIcon, TrashIcon } from '../ui/Icon.jsx';
 import { useUiStore } from '../../lib/uiStore.js';
@@ -156,7 +157,7 @@ export default function LeadProfileModal({ recordId, records, companyMeta, remin
       onClose();
     } catch (err) {
       console.error('[handleSave] threw:', err);
-      toast('خطا در ذخیره: ' + (err && err.message ? err.message : 'خطای غیرمنتظره'));
+      toast('خطا در ذخیره: ' + friendlyErr(err, 'خطای غیرمنتظره'));
     }
   }
 

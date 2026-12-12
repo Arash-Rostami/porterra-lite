@@ -156,7 +156,7 @@ export default function AssistantBox({ experts, initialQ, goTo }) {
   useEffect(() => {
     if (lastUrl.current === q) return;
     lastUrl.current = q;
-    window.history.replaceState(null, '', q ? `/documents/assistant?q=${encodeURIComponent(q)}` : '/documents/assistant');
+    window.history.replaceState(null, '', q ? `/documents?tab=assistant&q=${encodeURIComponent(q)}` : '/documents?tab=assistant');
   }, [q]);
 
   useEffect(() => {

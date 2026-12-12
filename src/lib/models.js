@@ -1,6 +1,6 @@
 // Server-only Zod schemas — every API route handler validates with one of these before any SQL runs
 import {z} from 'zod';
-import {INCOTERMS, SHIPMENT_STATUSES, isIsoDate} from './documents/rules.js';
+import {INCOTERMS, NO_BOL, PAY_KEYS, SCHEDULE_MAX, SCHEDULE_TYPES, SHIPMENT_STATUSES, isIsoDate} from './documents/rules.js';
 import {DOCS_CATEGORY_ID} from './queries.js';
 
 // '' / undefined -> null, so empty client strings become SQL NULL (not '').
@@ -270,16 +270,20 @@ export const ProformaListQuery = ListQuery.extend({
     incoterm: incotermCsv.optional(),
     transport: transportCsv.optional(),
     destination: z.string().trim().max(100).optional(),
+    pay: csvOf((s) => PAY_KEYS.includes(s), 80).optional(),
+    ship: csvOf((s) => s === NO_BOL || SHIPMENT_STATUSES.includes(s), 300).optional(),
+    goods: z.string().trim().max(100).optional(),
     issuer: reqStr(40).optional(),
     from: isoDate.optional(),
     to: isoDate.optional(),
     mine: z.enum(['1']).optional(),
+    ids: csvOf((s) => /^[A-Za-z0-9._-]{1,40}$/.test(s), 900).optional(),
 });
 
 const EVENT_SPAN_MS = 62 * 86400000;
 
 export const SummaryQuery = ListQuery.extend({
-    view: z.enum(['dashboard', 'customers', 'rows', 'events', 'months', 'shipments']).default('dashboard'),
+    view: z.enum(['dashboard', 'customers', 'rows', 'events', 'months', 'shipments', 'tasks']).default('dashboard'),
     urgent: z.enum(['1', '2']).optional(),
     from: isoDate.optional(),
     to: isoDate.optional(),
@@ -305,6 +309,7 @@ export const DocSettings = z.object({
     balDays: z.number().int().min(1).max(3650),
     transportModes: z.array(z.string().max(64)).max(30),
     receiptRequired: z.boolean().optional(),
+    scheduleRule: z.boolean().optional(),
 });
 
 export const ProformaComment = z.object({
@@ -317,6 +322,8 @@ const consigneeFields = {
     address: optStr(500),
     postal: optStr(32),
     email: optStr(255),
+    phone: optStr(32),
+    commercialCode: optStr(64),
 };
 
 export const ConsigneeCreate = z.object({
@@ -331,6 +338,48 @@ export const ConsigneeUpdate = z.object({
     address: optStr(500).optional(),
     postal: optStr(32).optional(),
     email: optStr(255).optional(),
+    phone: optStr(32).optional(),
+    commercialCode: optStr(64).optional(),
+});
+
+const docProductName = z.string().trim().min(1).max(150);
+
+export const DocProductListQuery = ListQuery.extend({
+    active: z.enum(['0', '1']).optional(),
+    exact: z.string().trim().max(150).optional(),
+});
+
+export const DocProductCreate = z.object({
+    id: reqStr(40),
+    name: docProductName,
+    description: optStr(255),
+    manufacturer: optStr(150),
+    origin: optStr(64),
+    hs: optStr(16),
+    unit: optStr(10),
+    packing: optStr(64),
+    active: boolField.default(true),
+});
+
+export const DocProductUpdate = z.object({
+    name: docProductName.optional(),
+    description: optStr(255).optional(),
+    manufacturer: optStr(150).optional(),
+    origin: optStr(64).optional(),
+    hs: optStr(16).optional(),
+    unit: optStr(10).optional(),
+    packing: optStr(64).optional(),
+    active: boolField.optional(),
+});
+
+export const DocProductImport = z.object({
+    products: z.array(z.object({
+        name: docProductName,
+        hs: optStr(16),
+        unit: optStr(10),
+        manufacturer: optStr(150),
+        origin: optStr(64),
+    })).min(1).max(5000),
 });
 
 const ProformaItemInput = z.object({
@@ -355,7 +404,22 @@ const ProformaConsignee = z.object({
 const FormInput = z.preprocess(emptyToNull, z.record(z.string().max(64), z.union([z.string().max(5000), z.number(), z.boolean(), z.null()]))
     .refine((f) => JSON.stringify(f).length <= 20000, 'form is too large').nullable());
 
+const nullableNum = (max) => z.preprocess(emptyToNull, z.number().min(0).max(max).nullable());
+
+export const PaymentSchedule = z.array(z.object({
+    id: reqStr(40),
+    type: z.enum(SCHEDULE_TYPES),
+    basis: z.string().max(20),
+    date: optIso.optional(),
+    days: nullableNum(3650).optional(),
+    percent: nullableNum(100).optional(),
+    amount: nullableNum(1e12).optional(),
+    waived: z.object({by: z.string().max(64), at: z.number()}).nullable().optional(),
+    auto: z.boolean().optional(),
+})).max(SCHEDULE_MAX);
+
 const proformaShape = {
+    paymentSchedule: PaymentSchedule.optional(),
     buyer: optStr(255).optional(),
     incoterm: incotermField.optional(),
     currency: currencyField.optional(),
@@ -412,7 +476,48 @@ export const PaymentCreate = z.object({
     method: optStr(32),
     place: optStr(64),
     note: optStr(255),
+    instalmentId: optStr(40).optional(),
 });
+
+export const PaymentAllocate = z.object({instalmentId: optStr(40)});
+
+const docStr = (max) => z.preprocess(emptyToNull, z.string().trim().max(max).transform((v) => v || null).nullable());
+const docPrice = z.preprocess(emptyToNull, scaled(1e9, 4).nullable());
+const docFreight = z.preprocess(emptyToNull, scaled(1e12, 2).nullable());
+
+const DocConsignee = z.object({
+    id: docStr(40),
+    name: docStr(255),
+    nationalId: docStr(64),
+    commercialCode: docStr(64),
+    address: docStr(500),
+    postal: docStr(32),
+    phone: docStr(32),
+    email: docStr(255),
+});
+
+export const CiForm = z.object({
+    seller: docStr(255),
+    no: docStr(64),
+    date: optIso,
+    currency: z.preprocess(emptyToNull, currencyField.nullable()),
+    incoterm: docStr(64),
+    freight: docFreight,
+    notes: docStr(2000),
+    consignee: DocConsignee,
+    items: z.array(z.object({name: docStr(255), quantity: optAmount, unit: docStr(10), price: docPrice})).max(200),
+});
+
+export const PlForm = z.object({
+    no: docStr(64),
+    ciNo: docStr(64),
+    date: optIso,
+    hs: docStr(16),
+    consignee: DocConsignee,
+    items: z.array(z.object({packages: docStr(64), quantity: optAmount, unit: docStr(10), name: docStr(255), netWeight: optAmount, grossWeight: optAmount})).max(200),
+});
+
+export const BolDocs = z.object({ci: CiForm.optional(), pl: PlForm.optional()});
 
 const bolFields = {
     number: optStr(64),
@@ -426,6 +531,7 @@ export const BolCreate = z.object({
     id: reqStr(40),
     ...bolFields,
     status: bolStatus.optional(),
+    quantity: optAmount.optional(),
 });
 
 export const BolAction = z.object({
@@ -436,10 +542,8 @@ export const BolAction = z.object({
         shipped: bolFields.shipped.optional(),
         arrival: bolFields.arrival.optional(),
         status: bolStatus.optional(),
-        ciNo: optStr(64).optional(),
-        plNo: optStr(64).optional(),
-        ciDate: optIso.optional(),
-        plDate: optIso.optional(),
+        quantity: optAmount.optional(),
+        docs: BolDocs.optional(),
     }).optional(),
 }).refine((v) => !!v.action !== !!v.patch, {message: 'exactly one of action or patch is required', path: ['action']});
 
@@ -448,10 +552,12 @@ export const SavedCopyInput = z.object({
     bolId: z.string().max(40).optional(),
 });
 
+export const IssuedForm = {ci: CiForm, pl: PlForm};
+
 export const AttachmentInput = z.object({
     owner: z.enum(['issuer', 'proforma', 'payment', 'bol']),
     ownerId: reqStr(40),
-    kind: z.enum(['logo', 'stamp', 'receipt', 'approved', 'bol']),
+    kind: z.enum(['logo', 'stamp', 'receipt', 'approved', 'bol', 'ci', 'pl', 'coo', 'insurance', 'inspection', 'other']),
 });
 
 export const LoginInput = z.object({

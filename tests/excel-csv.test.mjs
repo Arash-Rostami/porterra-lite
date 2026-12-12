@@ -31,3 +31,16 @@ test('csvSafe on empty input', () => {
   assert.deepEqual(csvSafe([]), []);
   assert.deepEqual(csvSafe([[]]), [[]]);
 });
+
+const { detectColumns, productsFromGrid } = await import('../src/lib/documents/productsImport.js');
+
+test('products import detects name and HS columns below a title row', () => {
+  const grid = [['HS CODES'], ['Row', 'Product Name', 'H.S Code'], [1, 'PET', '3907.60.00'], [2, 'pet', ''], [3, '', '1']];
+  assert.deepEqual(detectColumns(grid), { row: 1, cols: { hs: 2, name: 1 } });
+  assert.deepEqual(productsFromGrid(grid), { products: [{ name: 'PET', hs: '39076000', unit: '', manufacturer: '', origin: '' }], skipped: 2 });
+});
+
+test('products import reads Persian headers and rejects files without a name column', () => {
+  assert.deepEqual(detectColumns([['نام کالا', 'کد تعرفه']]), { row: 0, cols: { hs: 1, name: 0 } });
+  assert.equal(productsFromGrid([['a', 'b'], [1, 2]]), null);
+});

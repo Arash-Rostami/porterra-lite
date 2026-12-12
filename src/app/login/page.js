@@ -22,15 +22,17 @@ export default function LoginPage() {
       setPending(false);
       if (res?.user) return window.location.assign('/');
       setError(res?.error || 'invalid');
-    } catch {
+    } catch (err) {
       setPending(false);
-      setError('invalid');
+      setError(/^(Validation|VALIDATION)/.test(err?.message || '') ? 'invalid' : 'network');
     }
   }
 
   const errorMsg = error === 'inactive'
     ? 'حساب کاربری غیرفعال است. با مدیر تماس بگیرید.'
-    : 'ایمیل یا گذرواژه نادرست است.';
+    : error === 'network'
+      ? 'ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید'
+      : 'ایمیل یا گذرواژه نادرست است.';
 
   return (
     <div className="crm-auth-wrap">

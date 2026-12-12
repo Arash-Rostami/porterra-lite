@@ -29,7 +29,7 @@ export default function DateField({ value, onChange, className, disabled }) {
 
   const { jy, jm, jd } = isoToJalali(value);
   const baseYear = currentJalaliYear();
-  const yearOpts = Array.from({ length: 16 }, (_, i) => String(baseYear + 3 - i));
+  const yearOpts = Array.from({ length: 41 }, (_, i) => String(baseYear + 3 - i));
   const dayCount = jy && jm ? jalaliMonthLength(jy, jm) : 31;
   const dayOpts = Array.from({ length: dayCount }, (_, i) => String(i + 1));
 

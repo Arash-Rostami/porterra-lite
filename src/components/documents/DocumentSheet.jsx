@@ -1,6 +1,6 @@
 import { SHIPMENT_STATUSES, paymentClause, sheetTotals } from '../../lib/documents/rules.js';
 import { attachmentUrl } from '../../lib/documents/api.js';
-import { plNumber } from '../../lib/documents/docs.js';
+import { consigneeOf, plNumber, plTotals } from '../../lib/documents/docs.js';
 
 const STATUS_EN = ['Awaiting loading', 'Loaded', 'In transit', 'Arrived at destination', 'Cleared'];
 const TITLES = { pi: 'PROFORMA INVOICE', ci: 'COMMERCIAL INVOICE', pl: 'PACKING LIST', bol: 'BILL OF LADING' };
@@ -14,12 +14,12 @@ const latin = (s) => s.replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf
 const gw = (v) => { const s = latin(String(v)).replace(/[,٬]/g, ''); return /^\d+(\.\d+)?$/.test(s) ? money(s) : v; };
 const rowAmount = (it) => money((Number(it.quantity) || 0) * (Number(it.price) || 0));
 
-function Header({ rec, issuer }) {
+function Header({ rec, issuer, name }) {
   return (
     <div className="doc-sheet-header">
       {issuer && issuer.logo && <img src={attachmentUrl(issuer.logo.id)} alt="" />}
       <div>
-        <div className="doc-sheet-name">{rec.issuerName}</div>
+        <div className="doc-sheet-name">{name || rec.issuerName}</div>
         <div className="doc-sheet-addr">{rec.issuerAddress}</div>
       </div>
     </div>
@@ -45,13 +45,16 @@ function Seller({ rec, issuer }) {
   return cut < 0 ? <b>{text}</b> : <><b>{text.slice(0, cut)}</b><br />{text.slice(cut + 1).trim()}</>;
 }
 
-function ConsigneeTail({ rec }) {
-  const nid = natId(rec.consigneeNationalId);
+function ConsigneeTail({ c }) {
+  const nid = natId(c.nationalId);
   return (
     <>
-      {nid && <><br />National ID: {nid}</>}
-      <br />{rec.consigneeAddress}{rec.consigneePostal ? ` , Postal Code: ${rec.consigneePostal}` : ''}
-      {rec.consigneeEmail && <><br />{rec.consigneeEmail}</>}
+      {nid && <><br />Registration No: {nid}</>}
+      {c.commercialCode && <><br />Commercial Code: {c.commercialCode}</>}
+      {c.address && <><br />{c.address}</>}
+      {c.postal && <><br />Zip Code: {c.postal}</>}
+      {c.phone && <><br />Tel: {c.phone}</>}
+      {c.email && <><br />{c.email}</>}
     </>
   );
 }
@@ -90,7 +93,7 @@ function Proforma({ rec, issuer }) {
           </tr>
           <tr>
             <td className="-label">Consignee</td>
-            <td colSpan={5}><b>{rec.consigneeName}</b><ConsigneeTail rec={rec} /></td>
+            <td colSpan={5}><b>{rec.consigneeName}</b><ConsigneeTail c={consigneeOf(rec)} /></td>
           </tr>
           <tr>
             <td className="-label">Buyer</td>
@@ -182,25 +185,26 @@ function Proforma({ rec, issuer }) {
   );
 }
 
-function Invoice({ rec, issuer, bol, today }) {
-  const { cfg, freight, total, subtotal } = sheetTotals(rec);
+function Invoice({ rec, issuer, form }) {
+  const { cfg, freight, total, subtotal } = sheetTotals(rec, form);
+  const currency = form.currency || rec.currency;
   return (
     <>
       <div className="doc-sheet-hdr">
-        <div className="doc-sheet-consignee"><b>Consignee:</b>{rec.consigneeName}<ConsigneeTail rec={rec} /></div>
+        <div className="doc-sheet-consignee"><b>Consignee:</b>{form.consignee.name}<ConsigneeTail c={form.consignee} /></div>
         <div className="doc-sheet-meta">
-          <b>Invoice No.:</b> {bol.ciNo}<br />
-          <b>Date:</b> {bol.ciDate || today}<br />
-          <b>Incoterm:</b> {rec.incoterm}
+          {form.no && <><b>Invoice No.:</b> {form.no}<br /></>}
+          {form.date && <><b>Date:</b> {form.date}<br /></>}
+          {form.incoterm && <><b>Incoterm:</b> {form.incoterm}</>}
         </div>
       </div>
       <table className="doc-sheet-goods">
         <thead>
-          <tr><th>Description Of Goods</th><th>Quantity</th><th>Unit</th><th>Unit Price ({rec.currency})</th><th>Total ({rec.currency})</th></tr>
+          <tr><th>Description Of Goods</th><th>Quantity</th><th>Unit</th><th>Unit Price ({currency})</th><th>Total ({currency})</th></tr>
         </thead>
         <tbody>
-          {rec.items.map((it) => (
-            <tr key={it.id}>
+          {form.items.map((it, i) => (
+            <tr key={i}>
               <td className="-left">{it.name}</td>
               <td>{raw(it.quantity)}</td>
               <td>{it.unit}</td>
@@ -213,49 +217,47 @@ function Invoice({ rec, issuer, bol, today }) {
       <div className="doc-sheet-totals">
         {freight > 0 && <div><span>Subtotal ({cfg.basis})</span><span>{money(subtotal)}</span></div>}
         {freight > 0 && <div><span>Freight</span><span>{money(freight)}</span></div>}
-        <div><span>TOTAL {rec.currency}</span><span>{money(total)}</span></div>
+        <div><span>{freight > 0 ? `${cfg.totalLabel} (${currency})` : `TOTAL ${currency}`}</span><span>{money(total)}</span></div>
       </div>
+      {form.notes && <div className="doc-sheet-notes">{form.notes}</div>}
       <Footer issuer={issuer} meta={null} />
     </>
   );
 }
 
-function Packing({ rec, issuer, bol, today }) {
-  const hs = (rec.items.find((it) => it.hs) || {}).hs;
+function Packing({ issuer, form }) {
+  const totals = plTotals(form);
   return (
     <>
       <div className="doc-sheet-hdr">
-        <div className="doc-sheet-consignee">
-          <b>Consignee:</b>{rec.consigneeName}<br />
-          Commercial Code: {rec.consigneeNationalId}<br />
-          {rec.consigneeAddress}
-        </div>
+        <div className="doc-sheet-consignee"><b>Consignee:</b>{form.consignee.name}<ConsigneeTail c={form.consignee} /></div>
         <div className="doc-sheet-meta">
-          <b>PL No.:</b> {plNumber(bol)}<br />
-          <b>Invoice No.:</b> {bol.ciNo}<br />
-          <b>Date:</b> {bol.plDate || bol.ciDate || today}<br />
-          <b>HS Code:</b> {hs}
+          {form.no && <><b>PL No.:</b> {form.no}<br /></>}
+          {form.ciNo && <><b>Invoice No.:</b> {form.ciNo}<br /></>}
+          {form.date && <><b>Date:</b> {form.date}<br /></>}
+          {form.hs && <><b>HS Code:</b> {form.hs}</>}
         </div>
       </div>
       <table className="doc-sheet-goods">
         <thead>
-          <tr><th>No.</th><th>Quantity</th><th>Unit</th><th>Description Of Goods</th><th>Net Weight KG</th><th>Gross Weight KG</th></tr>
+          <tr><th>No.</th><th>Packages</th><th>Quantity</th><th>Unit</th><th>Description Of Goods</th><th>Net Weight KG</th><th>Gross Weight KG</th></tr>
         </thead>
         <tbody>
-          {rec.items.map((it, i) => (
-            <tr key={it.id}>
+          {form.items.map((it, i) => (
+            <tr key={i}>
               <td>{i + 1}</td>
+              <td>{it.packages}</td>
               <td>{raw(it.quantity)}</td>
               <td>{it.unit}</td>
               <td className="-left">{it.name}</td>
-              <td>{raw(it.netWeight)}</td>
-              <td>{raw(it.grossWeight)}</td>
+              <td>{fmt(it.netWeight, 3)}</td>
+              <td>{fmt(it.grossWeight, 3)}</td>
             </tr>
           ))}
           <tr className="-total">
-            <td colSpan={4}>TOTAL</td>
-            <td>{fmt(sum(rec.items, 'netWeight'), 3)}</td>
-            <td>{fmt(sum(rec.items, 'grossWeight'), 3)}</td>
+            <td colSpan={5}>TOTAL</td>
+            <td>{fmt(totals.net, 3)}</td>
+            <td>{fmt(totals.gross, 3)}</td>
           </tr>
         </tbody>
       </table>
@@ -279,7 +281,7 @@ function Lading({ rec, issuer, bol }) {
           </tr>
           <tr>
             <td className="-label">Consignee</td>
-            <td colSpan={5}><b>{rec.consigneeName}</b><ConsigneeTail rec={rec} /></td>
+            <td colSpan={5}><b>{rec.consigneeName}</b><ConsigneeTail c={consigneeOf(rec)} /></td>
           </tr>
           <tr>
             <td className="-label">PI No.</td>
@@ -317,13 +319,13 @@ function Lading({ rec, issuer, bol }) {
 
 const BODIES = { pi: Proforma, ci: Invoice, pl: Packing, bol: Lading };
 
-export default function DocumentSheet({ variant, rec, issuer, bol, today }) {
+export default function DocumentSheet({ variant, rec, issuer, bol, form }) {
   const Body = BODIES[variant];
   return (
     <div className="doc-sheet">
-      <Header rec={rec} issuer={issuer} />
+      <Header rec={rec} issuer={issuer} name={form && form.seller} />
       <div className="doc-sheet-title">{TITLES[variant]}</div>
-      <Body rec={rec} issuer={issuer} bol={bol} today={today} />
+      <Body rec={rec} issuer={issuer} bol={bol} form={form} />
     </div>
   );
 }

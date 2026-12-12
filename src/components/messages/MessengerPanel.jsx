@@ -8,16 +8,19 @@ import { getMessages, sendMessage } from '../../lib/apiClient.js';
 import { addComment, custKey, useStore } from '../../lib/store.js';
 import { useUiStore } from '../../lib/uiStore.js';
 import Utils from '../../lib/utils.js';
+import { friendlyErr } from '../../lib/errors.js';
 
 const POLL_MS = 20000;
 const OVERLAP_MS = 10000;
 const NO_RECORDS = [];
+const noPreviews = () => () => null;
 
-export default function MessengerPanel({ records = NO_RECORDS, people, subject, channel = 'crm' }) {
+export default function MessengerPanel({ records = NO_RECORDS, people, subject, channel = 'crm', usePreviews = noPreviews }) {
   const calendar = useUiStore((u) => u.calendar);
   const currentUser = useStore((s) => s.currentUser);
   const agents = useStore((s) => s.agents);
   const [messages, setMessages] = useState([]);
+  const previewOf = usePreviews(messages);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [moveId, setMoveId] = useState(null);
@@ -73,7 +76,7 @@ export default function MessengerPanel({ records = NO_RECORDS, people, subject, 
       setText('');
       subject?.onChange('');
     } catch (err) {
-      toast('ارسال ناموفق: ' + (err && err.message ? err.message.replace(/^VALIDATION:\s*/, '') : 'خطا'));
+      toast('ارسال ناموفق: ' + friendlyErr(err, 'خطای غیرمنتظره'));
     } finally {
       setSending(false);
     }
@@ -93,14 +96,17 @@ export default function MessengerPanel({ records = NO_RECORDS, people, subject, 
   }
 
   return (
-    <div className="crm-section">
+    <div className="crm-section crm-msgr">
       <div className="crm-section-title">پیام‌رسان داخلی</div>
       {channel === 'documents' && <div className="crm-manual-hint">گفتگوی تیم اسناد — جدا از گفتگوی مدیریت مشتریان</div>}
       <div className="crm-feed-list -scroll" ref={listRef}>
-        {!messages.length ? <div className="crm-feed-empty">هنوز پیامی نیست</div> : messages.map((m) => (
-          <div className="crm-feed-item -comment" key={m.id}>
+        {!messages.length ? <div className="crm-feed-empty">هنوز پیامی نیست — اولین پیام را بنویسید</div> : messages.map((m) => (
+          <div className={`crm-msgr-row${m.author === author ? ' -own' : ''}`} key={m.id}>
+            <span className="crm-msgr-avatar" aria-hidden="true">{(m.author || '?').trim().charAt(0)}</span>
+            <div className="crm-feed-item -comment">
             <div className="crm-feed-item-head"><b>{m.author}</b><span>{Utils.formatTs(m.ts, calendar)}</span></div>
             <div className="crm-feed-text">{m.text}</div>
+            {previewOf(m)}
             {m.ref && m.refNumber && (
               <div className="crm-badge-row">
                 <Link className="crm-badge -clickable" href={`/documents/proformas/${encodeURIComponent(m.ref)}?tab=comments`}>پیش‌فاکتور <span dir="ltr">{m.refNumber}</span></Link>
@@ -119,21 +125,27 @@ export default function MessengerPanel({ records = NO_RECORDS, people, subject, 
                 </div>
               )
             )}
+            </div>
           </div>
         ))}
       </div>
-      <div className="crm-badge-row">
-        {mentionable.map((name) => (
-          <button key={name} type="button" className="crm-badge -clickable" onClick={() => mention(name)}>@{name}</button>
-        ))}
-      </div>
-      {subject && (
-        <CompanySuggest records={subject.records} className="crm-input" showCount={false} value={subject.value} onChange={subject.onChange} placeholder={subject.placeholder} />
-      )}
-      <div className="crm-comment-form">
-        <textarea className="crm-textarea" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="پیام برای همه… با @نام کسی را نام ببرید" maxLength={5000}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }} />
-        <button type="button" className="crm-btn-primary" disabled={sending} onClick={submit}><CheckIcon />ارسال</button>
+      <div className="crm-msgr-composer">
+        {mentionable.length > 0 && (
+          <div className="crm-msgr-mentions" aria-label="نام بردن">
+            {mentionable.map((name) => (
+              <button key={name} type="button" className="crm-badge -clickable" onClick={() => mention(name)}>@{name}</button>
+            ))}
+          </div>
+        )}
+        {subject && (
+          <CompanySuggest records={subject.records} className="crm-input" showCount={false} value={subject.value} onChange={subject.onChange} placeholder={subject.placeholder} />
+        )}
+        <div className="crm-msgr-input">
+          <textarea className="crm-textarea" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="پیام برای همه… با @نام کسی را نام ببرید" maxLength={5000}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }} />
+          <button type="button" className="crm-btn-primary" disabled={sending || !text.trim()} title={text.trim() ? undefined : 'پیامی نوشته نشده است'} onClick={submit}><CheckIcon />ارسال</button>
+        </div>
+        <div className="crm-manual-hint">Ctrl + Enter برای ارسال</div>
       </div>
     </div>
   );

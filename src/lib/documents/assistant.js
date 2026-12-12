@@ -255,7 +255,7 @@ export function parseQuery(input, base) {
         i++;
     }
     const residual = tokens.filter((_, t) => !used.has(t)).map((t) => t.text).join(' ');
-    const screen = !pills.length && !wantsCount && Object.hasOwn(SCREENS, norm(residual)) ? SCREENS[norm(residual)] : null;
+    const screen = !pills.length && !wantsCount && Object.prototype.hasOwnProperty.call(SCREENS, norm(residual)) ? SCREENS[norm(residual)] : null;
     if (screen) return { ...emptyResult('nav'), nav: screen };
     if (st.ship || st.customersState) {
         if (st.kinds) st.events = false;

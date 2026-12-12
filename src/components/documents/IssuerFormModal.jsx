@@ -43,7 +43,7 @@ export default function IssuerFormModal({ issuer, onSubmit, onCancel }) {
       title={isEdit ? 'ویرایش صادرکننده' : 'افزودن صادرکننده جدید'}
       width="3xl"
       actions={<>
-        <button type="button" className="crm-btn-primary" onClick={submit} disabled={busy || processing.logo || processing.stamp}>{isEdit ? <CheckIcon /> : <PlusIcon />}{isEdit ? 'ذخیره تغییرات' : 'افزودن صادرکننده'}</button>
+        <button type="button" className="crm-btn-primary" onClick={submit} disabled={busy || processing.logo || processing.stamp} title={processing.logo || processing.stamp ? 'در حال پردازش تصویر…' : undefined}>{isEdit ? <CheckIcon /> : <PlusIcon />}{isEdit ? 'ذخیره تغییرات' : 'افزودن صادرکننده'}</button>
         <button type="button" className="crm-btn-ghost" onClick={onCancel}><XCircleIcon />انصراف</button>
       </>}
     >

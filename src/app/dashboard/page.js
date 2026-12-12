@@ -1,48 +1,19 @@
-'use client';
-import { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import KpiCards from '../../components/dashboard/KpiCards.jsx';
-import FunnelChart from '../../components/dashboard/FunnelChart.jsx';
-import TrendChart from '../../components/dashboard/TrendChart.jsx';
-import DailyAgentChart from '../../components/dashboard/DailyAgentChart.jsx';
-import CategoryChart from '../../components/dashboard/CategoryChart.jsx';
-import SourceChart from '../../components/dashboard/SourceChart.jsx';
-import DashboardFilters, { emptyDashboardFilters } from '../../components/dashboard/DashboardFilters.jsx';
-import { useScopedData } from '../../lib/store.js';
-import { useTheme } from '../../lib/theme.js';
-import { applyCategoryFilter, applySourceFilter, applyMonthFilter, applyDayFilter, applyLeadFilter } from '../../lib/uiStore.js';
-import { getFiltered } from '../../lib/filters.js';
+import DashboardTabs, { CRM_TABS } from '@/components/documents/DashboardTabs.jsx';
+import DashboardGeneral from '@/components/dashboard/DashboardGeneral.jsx';
+import SuggestionsView from '@/components/suggestions/SuggestionsView.jsx';
+import MessagesView from '@/components/messages/MessagesView.jsx';
+import CalendarView from '@/components/calendar/CalendarView.jsx';
 
-export default function DashboardPage() {
-    const { records } = useScopedData();
-    const { dark } = useTheme();
-    const router = useRouter();
-    const [filters, setFilters] = useState(emptyDashboardFilters);
+const VIEWS = { suggestions: SuggestionsView, messages: MessagesView, calendar: CalendarView };
 
-    const filtered = useMemo(() => getFiltered(records, filters, null), [records, filters]);
-
-    function goToLeads() {
-        router.push('/leads');
-    }
-
-    function openKpi(target) {
-        applyLeadFilter({ ...filters, ...target.filters });
-        router.push(target.href);
-    }
-
+export default async function DashboardPage({ searchParams }) {
+    const { tab } = await searchParams;
+    const active = typeof tab === 'string' && Object.hasOwn(VIEWS, tab) ? tab : 'main';
+    const View = VIEWS[active] || DashboardGeneral;
     return (
-        <div className="crm-tab-panel" id="crmPanelDashboard">
-            <DashboardFilters filters={filters} onChange={setFilters} />
-            <KpiCards records={records} callFilters={filters} onSelectKpi={openKpi} />
-            <FunnelChart records={records} callFilters={filters} />
-            <div className="crm-charts">
-                <TrendChart records={filtered} dark={dark} onSelectMonth={(dateFrom, dateTo, label) => { applyMonthFilter(dateFrom, dateTo, label); goToLeads(); }} />
-                <DailyAgentChart records={filtered} dark={dark} onSelectDay={(date, agent, label) => { applyDayFilter(date, agent, label); goToLeads(); }} />
-            </div>
-            <div className="crm-charts">
-                <CategoryChart records={filtered} dark={dark} onSelectCategory={(cat) => { applyCategoryFilter(cat); goToLeads(); }} />
-                <SourceChart records={filtered} dark={dark} onSelectSource={(src, top) => { applySourceFilter(src, top); goToLeads(); }} />
-            </div>
-        </div>
+        <>
+            <DashboardTabs tabs={CRM_TABS} active={active} />
+            <View />
+        </>
     );
 }

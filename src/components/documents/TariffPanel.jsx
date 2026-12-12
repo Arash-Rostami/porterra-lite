@@ -4,7 +4,8 @@ import { toast } from '../ui/Toast.jsx';
 import Dropdown from '../ui/Dropdown.jsx';
 import Modal from '../ui/Modal.jsx';
 import Pagination, { paginate } from '../ui/Pagination.jsx';
-import { ArrowsUpDownIcon, DownloadIcon, SearchIcon, TrashIcon, XCircleIcon } from '../ui/Icon.jsx';
+import { SearchIcon, XCircleIcon } from '../ui/Icon.jsx';
+import { ClearFilterButton, ExportButton, SortMark } from '../ui/ListControls.jsx';
 import Utils from '../../lib/utils.js';
 import { exportTariffToExcel } from '../../lib/excel.js';
 import { loadTariff, findTariff, chainOf, formatCode, hasInfo } from '../../lib/documents/tariff.js';
@@ -25,7 +26,7 @@ function SortTh({ k, sort, onSort, children }) {
   return (
     <th onClick={() => onSort(k)}>
       {children}
-      {sort.key === k ? (sort.dir === 1 ? ' ▲' : ' ▼') : <ArrowsUpDownIcon width={11} height={11} className="crm-sort-hint-icon" />}
+      <SortMark active={sort.key === k} asc={sort.dir === 1} />
     </th>
   );
 }
@@ -216,9 +217,9 @@ export default function TariffPanel() {
             <input type="checkbox" checked={pref} onChange={(e) => setFilter(setPref)(e.target.checked)} />
             دارای تعرفه ترجیحی
           </label>
-          <button type="button" className="crm-suggest-clear-mini" title="پاک کردن" aria-label="پاک کردن" onClick={clearFilters}><TrashIcon /></button>
+          <ClearFilterButton onClick={clearFilters} />
           <div className="crm-table-actions">
-            <button type="button" className="crm-export-btn" disabled={!results.length} onClick={handleExport}><DownloadIcon />خروجی اکسل</button>
+            <ExportButton disabled={!results.length} onClick={handleExport} />
           </div>
         </div>
         {db && (

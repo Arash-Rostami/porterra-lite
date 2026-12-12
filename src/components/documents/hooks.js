@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from '../ui/Toast.jsx';
 import Utils from '../../lib/utils.js';
 import { cleanErr } from '../../lib/documents/format.js';
-import { listConsigneesAction, listProformasAction, loadDocSettings, searchProductsAction } from '../../lib/documents/api.js';
+import { listConsigneesAction, listProformasAction, listProductsAction, loadDocSettings } from '../../lib/documents/api.js';
 
 export const findProformas = async (q) => (await listProformasAction({ q, size: 8 })).proformas;
 
@@ -11,7 +11,7 @@ export const labelOf = (p) => [p.number, p.buyer].filter(Boolean).join(' — ');
 
 export const findConsignees = async (q) => (await listConsigneesAction({ q, size: 8 })).consignees;
 
-export const findProducts = async (q) => (await searchProductsAction(q)).products;
+export const findProducts = async (q) => (await listProductsAction({ q, active: '1', size: 8 })).products;
 
 export function useSearchHits(fetcher, text, enabled) {
   const [hits, setHits] = useState([]);

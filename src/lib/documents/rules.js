@@ -25,7 +25,7 @@ export const AGE_BUCKETS = ['۰–۳۰ روز', '۳۱–۶۰ روز', '۶۱–۹
 
 const DECIDER_ROLES = ['manager', 'admin', 'developer'];
 
-const DEFAULT_SETTINGS = { fx: FX_DEFAULT, advDays: 7, balDays: 60, transportModes: [], receiptRequired: true };
+const DEFAULT_SETTINGS = { fx: FX_DEFAULT, advDays: 7, balDays: 60, transportModes: [], receiptRequired: true, scheduleRule: false };
 
 export const PRINT_FORM_KEYS = [
   'validity', 'freightForwarder', 'countryBeneficiary', 'transShipment', 'countryOrigin', 'countryDestination', 'partialShipment', 'relevantLocation',
@@ -76,6 +76,7 @@ export function mergeSettings(body) {
     balDays: Math.min(Math.max(parseInt(s.balDays, 10) || 60, 0), 3650),
     transportModes: Array.isArray(s.transportModes) ? s.transportModes.filter((t) => typeof t === 'string' && t) : [],
     receiptRequired: s.receiptRequired !== false,
+    scheduleRule: s.scheduleRule === true,
   };
 }
 
@@ -120,9 +121,14 @@ export function syncPaymentLine(notes, terms) {
   return clause && typeof notes === 'string' && re.test(notes) ? notes.replace(re, () => clause) : notes;
 }
 
-export function sheetTotals(rec) {
-  const cfg = incotermConfig(rec.incoterm, Boolean(rec.form && rec.form.lumpSum) || !(num(rec.freight) > 0));
-  const freight = cfg.showFreight ? num(rec.freight) : 0;
+export function sheetTotals(rec, over) {
+  const lump = Boolean(rec.form && rec.form.lumpSum);
+  const cfg = incotermConfig(rec.incoterm, lump || (!over && !(num(rec.freight) > 0)));
+  const freight = cfg.showFreight ? num(over ? over.freight : rec.freight) : 0;
+  if (over) {
+    const subtotal = round2((over.items || []).reduce((s, it) => s + num(it.quantity) * num(it.price), 0));
+    return { cfg, freight, subtotal, total: round2(subtotal + freight) };
+  }
   const total = num(rec.total);
   return { cfg, freight, total, subtotal: round2(total - freight) };
 }
@@ -151,8 +157,8 @@ export function assertCopyAllowed(rec, docValue, bolId) {
 }
 
 const DIFF_HEAD_BASICS = ['date', 'buyer', 'incoterm'];
-const DIFF_HEAD_TERMS = ['currency', 'transport', 'destination', 'supplier', 'freight', 'total', 'advancePct', 'balanceDue', 'arrival', 'expert', 'contract', 'shipment'];
-const DIFF_CONSIGNEE = [['name', 'consigneeName'], ['nationalId', 'consigneeNationalId'], ['address', 'consigneeAddress'], ['postal', 'consigneePostal'], ['email', 'consigneeEmail']];
+const DIFF_HEAD_TERMS = ['currency', 'transport', 'destination', 'supplier', 'freight', 'total', 'advancePct', 'balanceDue', 'arrival', 'expert', 'contract', 'shipment', 'paymentSchedule'];
+const DIFF_CONSIGNEE = [['name', 'consigneeName'], ['nationalId', 'consigneeNationalId'], ['address', 'consigneeAddress'], ['postal', 'consigneePostal'], ['email', 'consigneeEmail'], ['phone', 'consigneePhone'], ['commercialCode', 'consigneeCommercialCode']];
 const DIFF_ITEM = ['name', 'unit', 'manufacturer', 'grade', 'origin', 'hs', 'quantity', 'price', 'netWeight', 'grossWeight'];
 
 const diffNorm = (v) => (v === undefined || v === null || v === '' ? '' : typeof v === 'object' ? JSON.stringify(v) : v);
@@ -192,7 +198,7 @@ export const expertOf = (rec) => (rec && (rec.expert || rec.issuedBy)) || '';
 
 export const defaultExpert = (user) => (user ? Utils.recipientKey(user) : null);
 
-export const PAYMENT_DATE_MESSAGE = 'تاریخ پرداخت نمی‌تواند در آینده باشد. لطفاً تاریخ را دوباره بررسی کنید.';
+const PAYMENT_DATE_MESSAGE = 'تاریخ پرداخت نمی‌تواند در آینده باشد. لطفاً تاریخ را دوباره بررسی کنید.';
 
 export function assertPaymentDate(date, today = todayIso()) {
   if (date > addDays(today, 1)) throw refusal(PAYMENT_DATE_MESSAGE);
@@ -287,6 +293,276 @@ export function stageOf(rec) {
   return num(rec.paid) > 0.01 ? 'adv' : 'noadv';
 }
 
+export const NO_BOL = 'بدون بارنامه';
+export const PAY_KEYS = ['none', 'adv', 'part', 'paid', 'overdue', 'credit'];
+
+export function payStateOf(rec) {
+  const paid = num(rec.paid);
+  if (rec.cancelled) return paid > 0.01 ? 'credit' : null;
+  if (rec.status !== 'approved') return null;
+  if (paid - num(rec.total) > 0.01) return 'credit';
+  if (rec.overdue && rec.overdue.amount > 0.01) return 'overdue';
+  if (paid <= 0.01) return 'none';
+  if (remainingBalance(rec.total, rec.paid) <= 0.01) return 'paid';
+  const pct = num(rec.advancePct);
+  return pct > 0 && paid >= (num(rec.total) * pct) / 100 - 0.01 ? 'adv' : 'part';
+}
+
+export function shipOf(rec, today = todayIso()) {
+  if (rec.cancelled || rec.status !== 'approved') return null;
+  const saved = (rec.bols || []).filter((b) => b.saved);
+  if (!saved.length) return { status: NO_BOL, level: 0, parts: 0, arrived: 0, late: false, arrBal: false };
+  const levels = saved.map((b) => Math.max(0, SHIPMENT_STATUSES.indexOf(b.status)) + 1);
+  const level = Math.min(...levels);
+  const arrived = levels.filter((l) => l >= 4).length;
+  return {
+    status: SHIPMENT_STATUSES[level - 1],
+    level,
+    parts: saved.length,
+    arrived,
+    late: saved.some((b) => b.status === SHIPMENT_STATUSES[2] && b.arrival && b.arrival < today),
+    arrBal: arrived > 0 && remainingBalance(rec.total, rec.paid) > 0.01,
+  };
+}
+
+const tehranDay = (ms) => (ms ? new Date(Number(ms)).toLocaleDateString('en-CA', { timeZone: 'Asia/Tehran' }) : null);
+
+export function stripOf(rec, pay, ship) {
+  const live = rec.status === 'approved' && !rec.cancelled;
+  const level = ship ? ship.level : 0;
+  const saved = (rec.bols || []).filter((b) => b.saved);
+  const edge = (key, list, last) => {
+    const v = list.map((b) => b[key]).filter(Boolean).sort();
+    return v.length ? v[last ? v.length - 1 : 0] : null;
+  };
+  const arrived = saved.filter((b) => b.status === SHIPMENT_STATUSES[3] || b.status === SHIPMENT_STATUSES[4]);
+  return [
+    { done: true, date: rec.date },
+    { done: live, date: live ? tehranDay(rec.decidedAt) : null },
+    { done: live && num(rec.paid) > 0.01, date: rec.firstPay || null },
+    { done: live && saved.length > 0, date: tehranDay(edge('draftSentAt', saved)) },
+    { done: level >= 3, date: edge('shipped', saved) },
+    { done: level >= 4, date: edge('arrival', arrived, true) },
+    { done: pay === 'paid' || (live && pay === 'credit'), date: rec.lastPay || null },
+  ];
+}
+
+export const SCHEDULE_TYPES = ['advance', 'interim', 'balance', 'other'];
+const SCHEDULE_BASES = ['fixed_date', 'pi_date', 'bl_date'];
+export const SCHEDULE_MAX = 12;
+export const MINOR_GAP_USD = 1000;
+export const SCHEDULE_MISSING_MESSAGE = 'برای این پیش‌فاکتور تاریخ سررسید پرداخت ثبت نشده است';
+
+const UNSUPPORTED_BASES = { arrival: 'رسیدن محموله', before_loading: 'قبل از بارگیری' };
+const BL_DEFAULT_DAYS = 10;
+
+export const scheduleListOf = (rec) => {
+  const list = rec && (rec.paymentSchedule || (rec.form && rec.form.paymentSchedule));
+  return Array.isArray(list) ? list : [];
+};
+
+export function withoutSchedule(form) {
+  if (!form || !('paymentSchedule' in form)) return form;
+  const { paymentSchedule, ...rest } = form;
+  return paymentSchedule ? rest : form;
+}
+
+const hasBasis = (i) => (i.basis === 'fixed_date' ? isIsoDate(i.date) : (i.basis === 'pi_date' || i.basis === 'bl_date') && Number.isInteger(i.days) && i.days >= 0);
+
+const instalmentAmount = (i, total) => (num(i.percent) > 0 ? round2((total * num(i.percent)) / 100) : round2(num(i.amount)));
+
+const dueOf = (i, rec, bol) => {
+  if (!hasBasis(i)) return null;
+  if (i.basis === 'fixed_date') return i.date;
+  if (i.basis === 'pi_date') return rec.date ? addDays(rec.date, i.days) : null;
+  return bol && bol.shipped ? addDays(bol.shipped, i.days) : null;
+};
+
+function splitParts(amount, bols, itemTotal = 0) {
+  if (!bols.length) return [{ bolId: null, amount, bol: null }];
+  const known = bols.filter((b) => num(b.quantity) > 0);
+  const knownSum = known.reduce((s, b) => s + num(b.quantity), 0);
+  const share = known.length && known.length < bols.length ? Math.max(0, itemTotal - knownSum) / (bols.length - known.length) : 0;
+  const weights = known.length ? bols.map((b) => (num(b.quantity) > 0 ? num(b.quantity) : share)) : bols.map(() => 1);
+  const sum = weights.reduce((s, w) => s + w, 0);
+  const denom = known.length ? Math.max(sum, itemTotal) : sum;
+  let left = amount;
+  const parts = bols.map((bol, k) => {
+    const part = k === bols.length - 1 && denom === sum ? left : Math.min(left, round2((amount * weights[k]) / denom));
+    left = round2(left - part);
+    return { bolId: bol.id, amount: part, bol };
+  });
+  return denom > sum ? [...parts, { bolId: null, amount: left, bol: null }] : parts;
+}
+
+function rowState(row, rate, today = todayIso()) {
+  if (row.due == null) return 'waiting_event';
+  if (num(row.gap) <= 0.01) return 'paid';
+  if (row.waived) return 'waived';
+  if (today > row.due) return num(row.gap) / rate >= MINOR_GAP_USD ? 'overdue' : 'minor_gap';
+  return 'open';
+}
+
+export const isMinorGap = (row) => row.state === 'minor_gap';
+
+export const canWaive = (rows, insId) => {
+    const open = rows.filter((r) => r.insId === insId && r.gap > 0.01 && r.state !== 'waived');
+    return open.length > 0 && open.every(isMinorGap);
+};
+
+export function scheduleOf(rec, settings = DEFAULT_SETTINGS, today = todayIso()) {
+  const list = scheduleListOf(rec);
+  if (!list.length) return [];
+  const total = num(rec.total);
+  const rate = fxRate(rec.currency, settings.fx);
+  const saved = (rec.bols || []).filter((b) => b.saved);
+  const paid = new Map();
+  for (const p of rec.payments || []) if (p.instalmentId) paid.set(p.instalmentId, round2((paid.get(p.instalmentId) || 0) + num(p.amount)));
+  const itemTotal = shippedOf(rec).total;
+  const out = [];
+  let carry = 0;
+  list.forEach((i, n) => {
+    const parts = i.basis === 'bl_date' ? splitParts(instalmentAmount(i, total), saved, itemTotal) : [{ bolId: null, amount: instalmentAmount(i, total), bol: null }];
+    let left = round2((paid.get(i.id) || 0) + carry);
+    parts.forEach((part, k) => {
+      const allocated = n === list.length - 1 && k === parts.length - 1 ? left : Math.min(left, part.amount);
+      left = round2(left - allocated);
+      const gap = Math.max(0, round2(part.amount - allocated));
+      const row = { insId: i.id, bolId: part.bolId, type: i.type, due: dueOf(i, rec, part.bol), amount: part.amount, allocated: round2(allocated), gap, waived: Boolean(i.waived) && gap / rate < MINOR_GAP_USD };
+      out.push({ ...row, state: rowState(row, rate, today) });
+    });
+    carry = left;
+  });
+  return out;
+}
+
+export function missingScheduleOf(rec) {
+  if (rec.status !== 'approved' || rec.cancelled) return false;
+  const list = scheduleListOf(rec);
+  return !list.length || !list.every(hasBasis);
+}
+
+export function creditOf(rec, rows = scheduleOf(rec)) {
+  const known = new Set(scheduleListOf(rec).map((i) => i.id));
+  const loose = (rec.payments || []).filter((p) => !p.instalmentId || !known.has(p.instalmentId)).reduce((s, p) => s + num(p.amount), 0);
+  const over = rows.reduce((s, r) => s + Math.max(0, r.allocated - r.amount), 0);
+  return round2(loose + over);
+}
+
+export const receiptStatusOf = (payment, attachment) => (attachment ? 'attached' : 'missing');
+
+function overdueFromRows(rows, today, noDate = false, cap = Infinity) {
+  const late = rows.filter((r) => r.state === 'overdue').sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+  if (!late.length) return { amount: 0, days: 0, due: '', kind: '', noDate };
+  const adv = late.some((r) => r.type === 'advance');
+  const rest = late.some((r) => r.type !== 'advance');
+  return {
+    amount: round2(Math.min(cap, late.reduce((s, r) => s + num(r.gap), 0))),
+    days: daysBetween(late[0].due, today),
+    due: late[0].due,
+    kind: adv && rest ? 'پیش‌پرداخت + مانده' : adv ? 'پیش‌پرداخت' : 'مانده',
+    noDate,
+  };
+}
+
+export function overdueFromDues(dues, rec, settings, today = todayIso()) {
+  if (rec.status !== 'approved' || rec.cancelled || remainingBalance(rec.total, rec.paid) <= 0.01) return overdueFromRows([], today);
+  const rate = fxRate(rec.currency, settings.fx);
+  const rows = dues.map((d) => ({ ...d, state: rowState(d, rate, today) }));
+  return overdueFromRows(rows, today, !rows.length, remainingBalance(rec.total, rec.paid));
+}
+
+export function overdueByRule(rec, settings = DEFAULT_SETTINGS, today = todayIso(), rows = scheduleOf(rec, settings, today)) {
+  if (!settings.scheduleRule) return overdueOf(rec, settings, today);
+  if (rec.status !== 'approved' || rec.cancelled || remainingBalance(rec.total, rec.paid) <= 0.01) return overdueFromRows([], today);
+  return overdueFromRows(rows, today, missingScheduleOf(rec), remainingBalance(rec.total, rec.paid));
+}
+
+export function defaultSchedule(terms, rec = {}, settings = DEFAULT_SETTINGS) {
+  const pct = Math.min(100, Math.max(0, advPctOf(rec.advancePct, terms)));
+  const advance = { id: 'ins-1', type: 'advance', basis: 'pi_date', days: settings.advDays, percent: pct, amount: null };
+  const balance = (id, percent) => ({ id, type: 'balance', basis: 'bl_date', days: BL_DEFAULT_DAYS, percent, amount: null });
+  if (pct >= 100) return [advance];
+  if (pct <= 0) return [balance('ins-1', 100)];
+  return [advance, balance('ins-2', round2(100 - pct))];
+}
+
+export function migrationSchedule(rec, settings = DEFAULT_SETTINGS) {
+  const pct = Math.min(100, Math.max(0, advPctOf(rec.advancePct, rec.terms)));
+  const arrival = [...(rec.bols || []).map((b) => b.arrival), rec.arrival].filter(Boolean).sort().slice(-1)[0];
+  const date = rec.balanceDue || arrival || addDays(rec.date, settings.balDays);
+  const advance = { id: 'ins-1', type: 'advance', basis: 'pi_date', days: settings.advDays, percent: pct, auto: true };
+  const balance = (id, percent) => ({ id, type: 'balance', basis: 'fixed_date', date, percent, auto: true });
+  if (pct >= 100) return [advance];
+  if (pct <= 0) return [balance('ins-1', 100)];
+  return [advance, balance('ins-2', round2(100 - pct))];
+}
+
+export function allocateOldestFirst(schedule, total, payments) {
+  const slots = schedule.map((i) => ({ id: i.id, cap: instalmentAmount(i, num(total)) }));
+  const assigned = new Map();
+  let straddled = 0;
+  const order = [...payments].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) || num(a.createdAt) - num(b.createdAt) || (a.id < b.id ? -1 : 1));
+  for (const p of order) {
+    const slot = slots.find((s) => s.cap > 0.01);
+    assigned.set(p.id, slot ? slot.id : null);
+    if (!slot) continue;
+    if (num(p.amount) > slot.cap + 0.01) straddled++;
+    slot.cap = round2(slot.cap - num(p.amount));
+  }
+  return { assigned, straddled };
+}
+
+export function validateSchedule(schedule, total) {
+  if (!Array.isArray(schedule) || !schedule.length) throw refusal('برنامه پرداخت باید دست‌کم یک قسط داشته باشد');
+  if (schedule.length > SCHEDULE_MAX) throw refusal(`برنامه پرداخت حداکثر ${SCHEDULE_MAX} قسط می‌تواند داشته باشد`);
+  const ids = new Set();
+  let sum = 0;
+  const out = schedule.map((i, k) => {
+    const at = `قسط ${k + 1}`;
+    if (!i.id || ids.has(i.id)) throw refusal(`${at}: شناسه تکراری یا نامعتبر است`);
+    ids.add(i.id);
+    if (!SCHEDULE_TYPES.includes(i.type)) throw refusal(`${at}: نوع قسط معتبر نیست`);
+    if (UNSUPPORTED_BASES[i.basis]) throw refusal(`${at}: مبنای «${UNSUPPORTED_BASES[i.basis]}» در این مرحله پشتیبانی نمی‌شود؛ تاریخ ثابت، تاریخ پیش‌فاکتور یا تاریخ بارنامه را انتخاب کنید`);
+    if (!SCHEDULE_BASES.includes(i.basis)) throw refusal(`${at}: مبنای سررسید معتبر نیست`);
+    const next = { id: i.id, type: i.type, basis: i.basis };
+    if (i.basis === 'fixed_date') {
+      if (!isIsoDate(i.date)) throw refusal(`${at}: تاریخ سررسید را وارد کنید`);
+      next.date = i.date;
+    } else {
+      if (!Number.isInteger(i.days) || i.days < 0 || i.days > 3650) throw refusal(`${at}: تعداد روز باید عدد صحیح بین ۰ تا ۳۶۵۰ باشد`);
+      next.days = i.days;
+    }
+    const hasPercent = i.percent !== undefined && i.percent !== null;
+    const hasAmount = i.amount !== undefined && i.amount !== null;
+    if (hasPercent === hasAmount) throw refusal(`${at}: فقط یکی از درصد یا مبلغ را وارد کنید`);
+    if (hasPercent) {
+      if (!(i.percent > 0 && i.percent <= 100)) throw refusal(`${at}: درصد باید بین ۰ و ۱۰۰ باشد`);
+      next.percent = i.percent;
+    } else {
+      if (!(i.amount > 0)) throw refusal(`${at}: مبلغ باید بزرگ‌تر از صفر باشد`);
+      next.amount = i.amount;
+    }
+    sum += instalmentAmount(next, num(total));
+    if (i.waived) next.waived = { by: String(i.waived.by || ''), at: num(i.waived.at) };
+    if (i.auto) next.auto = true;
+    return next;
+  });
+  if (num(total) > 0 && Math.abs(round2(sum) - round2(total)) > 0.01 * out.length) throw refusal('مجموع اقساط باید با مبلغ کل پیش‌فاکتور (یا ۱۰۰٪) برابر باشد');
+  return out;
+}
+
+export function scheduleClause(schedule, currency = '') {
+  return (schedule || []).map((i) => {
+    const amount = num(i.percent) > 0 ? `${num(i.percent)}%` : `${num(i.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ''}`;
+    const when = i.basis === 'fixed_date' ? `on ${i.date}`
+      : `${i.days > 0 ? `within ${i.days} days from` : 'on'} the ${i.basis === 'bl_date' ? 'BL' : 'PI'} date`;
+    return `${amount} ${when}`;
+  }).join('; ');
+}
+
+export const canAllocatePayment = (user, { recordedBy }) => canDecide(user) || (!!user && recordedBy === user.id);
+
 export function assertBolOpen(bol) {
   if (bol.saved) throw refusal('بارنامه ذخیره شده است؛ ابتدا آن را برای ویرایش باز کنید');
 }
@@ -300,8 +576,19 @@ export function bolDraftApproval(bol, approved, by, now) {
   return approved ? { draftApprovedAt: now, draftApprovedBy: by } : { draftApprovedAt: null, draftApprovedBy: null };
 }
 
-export function assertOwnerWritable(owner, state, upload) {
+const MULTI_KINDS = ['ci', 'pl', 'coo', 'insurance', 'inspection', 'other'];
+
+export const isMultiKind = (kind) => MULTI_KINDS.includes(kind);
+
+export function assertOwnerWritable(owner, state, upload, kind) {
   if (owner === 'issuer') return;
   if (state.cancelled || state.status !== 'approved') throw refusal('این پیش‌فاکتور تأییدشده و فعال نیست؛ فایل آن قابل تغییر نیست');
-  if (owner === 'bol' && upload && !state.draftApproved) throw refusal('ابتدا درفت بارنامه را تأیید کنید');
+  if (owner === 'bol' && upload && kind === 'bol' && !state.draftApproved) throw refusal('ابتدا درفت بارنامه را تأیید کنید');
+}
+
+export function shippedOf(rec) {
+  const items = rec.items || [];
+  const sum = (list) => Math.round(list.reduce((s, x) => s + num(x.quantity), 0) * 1000) / 1000;
+  const saved = (rec.bols || []).filter((b) => b.saved);
+  return { shipped: saved.some((b) => b.quantity == null) ? null : sum(saved), total: sum(items), unit: (items[0] && items[0].unit) || '' };
 }

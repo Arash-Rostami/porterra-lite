@@ -39,7 +39,7 @@ Three invariants that override any "looks about right" instinct:
 - **Business logic is a direct port of `public/panel_mostaqel_moshtarian.html`**
   (the original working prototype). If you're changing anything in `src/lib/`,
   find the equivalent function there first — see `src/lib/CLAUDE.md`.
-- **Visuals are a 1:1 sync with `BMS-CM`** (`D:\DEV-ENV\BMS-CM`, sister app,
+- **Visuals are a 1:1 sync with `BMS-CM`** (`D:\Git-Flow\DEV-ENV\BMS-CM`, sister app,
   same brand). Never invent a color/radius/shadow — every token is ported from
   BMS-CM's real CSS. See `src/app/CLAUDE.md`.
 - **Documents data stays out of the CRM offline machinery.** It never enters `/api/data`'s CRM
@@ -55,7 +55,7 @@ Three invariants that override any "looks about right" instinct:
 |---|---|
 | `README.md` | Setup, env vars, project overview, deployment pointer. |
 | `db/README.md` + `db/schema.sql` | Full current-state DB schema, Docker Compose bootstrap, first-user creation, and the categories/`category_id` migration history. |
-| `db/production-documents.sql`, `db/production-documents-rollback.sql` | The one-submission production upgrade (pre-checks, guarded ALTERs, verification) for a database that already holds CRM data; its destructive rollback. A fresh database uses `schema.sql` only. |
+| `db/production-spec-export.sql` | The second production upgrade (guarded, re-runnable, additive): CI/PL, payment schedule, per-BOL files, product columns, seeds `CAT-documents`; production already has the first Documents upgrade (that script was removed). Deploy stages: `SERVER_CONFIG.md`. Scripts: `npm run db:schedule-report`, `db:schedule-backfill` (dry-run unless `--apply`), `db:product-report`. |
 | `scripts/create-user.mjs` | Creates a login on a fresh database (`npm run db:create-user`). |
 | `tests/` | `npm test` (`node:test`): documents rules, file storage, palettes, the assistant parser/pins (`documents-assistant`), stats helpers (`documents-stats`) and the CSV guard (`excel-csv`) (always) and SQL parity (only with `DOCS_DB_TEST=1`). |
 | `SERVER_CONFIG.md` | Production deployment (Chabokan) — separate from local/dev DB; Documents deployment steps; the permanent `uploads` path (Documents files live on disk there, not in the DB dump). |

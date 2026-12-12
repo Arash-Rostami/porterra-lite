@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import Dropdown from '../ui/Dropdown.jsx';
 import DateField from '../ui/DateField.jsx';
 import { toast } from '../ui/Toast.jsx';
@@ -7,7 +8,9 @@ import { CheckIcon, PencilIcon, PlusIcon, TrashIcon, XCircleIcon } from '../ui/I
 import { confirm } from '../../lib/confirm.js';
 import Utils from '../../lib/utils.js';
 import { useUiStore } from '../../lib/uiStore.js';
-import { SHIPMENT_STATUSES } from '../../lib/documents/rules.js';
+import { SHIPMENT_STATUSES, shippedOf } from '../../lib/documents/rules.js';
+import { bolDocState } from '../../lib/documents/docs.js';
+import NumField from './NumField.jsx';
 import {
   addBolAction,
   updateBolAction,
@@ -15,10 +18,13 @@ import {
   getProformaAction,
   uploadAttachment,
   deleteAttachmentAction,
-  attachmentUrl,
 } from '../../lib/documents/api.js';
-import { cleanErr, isoDisplay, newId, transportLabel, transportOptionsOf } from '../../lib/documents/format.js';
+import { SHIP_BADGES, cleanErr, isoDisplay, newId, transportLabel, transportOptionsOf, unitFa } from '../../lib/documents/format.js';
 import AttachmentField from './AttachmentField.jsx';
+import BolDocuments from './BolDocuments.jsx';
+import { useDocFileOps, withLock } from './DocumentFiles.jsx';
+
+const BolDocForm = dynamic(() => import('./BolDocForm.jsx'));
 
 function BolEditor({ rec, bol, onSubmit, onCancel }) {
   const [f, setF] = useState(() => ({
@@ -27,12 +33,14 @@ function BolEditor({ rec, bol, onSubmit, onCancel }) {
     shipped: (bol && bol.shipped) || '',
     arrival: (bol && bol.arrival) || '',
     status: (bol && bol.status) || SHIPMENT_STATUSES[0],
+    quantity: bol && bol.quantity != null ? String(bol.quantity) : '',
   }));
   const [busy, setBusy] = useState(false);
   const set = (k) => (v) => setF((s) => ({ ...s, [k]: v }));
 
   async function submit() {
     if (busy) return;
+    if (f.quantity !== '' && Number.isNaN(Number(f.quantity))) { toast('مقدار بارنامه نامعتبر است'); return; }
     setBusy(true);
     try {
       await onSubmit({ ...f, number: f.number.trim() });
@@ -64,6 +72,10 @@ function BolEditor({ rec, bol, onSubmit, onCancel }) {
           <Dropdown value={f.status} onChange={set('status')} options={SHIPMENT_STATUSES} placeholder="انتخاب کنید" />
         </div>
         <div className="crm-field">
+          <label>مقدار این بارنامه{rec.items[0]?.unit ? ` (${rec.items[0].unit})` : ''}</label>
+          <NumField value={f.quantity} onChange={(e) => set('quantity')(e.target.value)} />
+        </div>
+        <div className="crm-field">
           <label>تاریخ بارگیری</label>
           <DateField className="crm-input crm-mono" value={f.shipped} onChange={set('shipped')} />
         </div>
@@ -81,30 +93,13 @@ function BolImage({ rec, bol, onRec, onChanged, lock }) {
 
   async function change(file) {
     if (file === undefined) return;
-    if (lock.current) {
-      toast('عملیات قبلی هنوز در حال انجام است');
-      setFieldKey((k) => k + 1);
-      return;
-    }
-    if (file === null && !(await confirm({ title: 'حذف تصویر', message: 'این تصویر برای همیشه حذف شود؟', confirmText: 'حذف' }))) {
-      setFieldKey((k) => k + 1);
-      return;
-    }
-    if (lock.current) {
-      toast('عملیات قبلی هنوز در حال انجام است');
-      setFieldKey((k) => k + 1);
-      return;
-    }
-    lock.current = true;
-    try {
-      if (file instanceof Blob) await uploadAttachment('bol', bol.id, 'bol', file);
-      else if (bol.image) await deleteAttachmentAction(bol.image.id);
-      onRec((await getProformaAction(rec.id)).proforma);
-      onChanged();
-    } catch (err) {
-      toast(cleanErr(err, 'ذخیره تصویر بارنامه ناموفق بود'));
-    } finally {
-      lock.current = false;
+    if (file !== null || lock.current || (await confirm({ title: 'حذف تصویر', message: 'این تصویر برای همیشه حذف شود؟', confirmText: 'حذف' }))) {
+      await withLock(lock, async () => {
+        if (file instanceof Blob) await uploadAttachment('bol', bol.id, 'bol', file);
+        else if (bol.image) await deleteAttachmentAction(bol.image.id);
+        onRec((await getProformaAction(rec.id)).proforma);
+        onChanged();
+      }, 'ذخیره تصویر بارنامه ناموفق بود');
     }
     setFieldKey((k) => k + 1);
   }
@@ -112,11 +107,18 @@ function BolImage({ rec, bol, onRec, onChanged, lock }) {
   return <AttachmentField key={fieldKey} label="تصویر بارنامه (اختیاری)" current={bol.image} onChange={change} />;
 }
 
-export default function ProformaBols({ rec, onRec, onChanged, lock }) {
+export default function ProformaBols({ rec, issuers, onRec, onChanged, lock }) {
   const calendar = useUiStore((u) => u.calendar);
   const [editor, setEditor] = useState(null);
   const [bolId, setBolId] = useState(() => newId('BOL'));
+  const [picker, setPicker] = useState(null);
+  const ops = useDocFileOps({ onRec, onChanged, lock });
   const live = rec.status === 'approved' && !rec.cancelled;
+  const progress = shippedOf(rec);
+
+  function closePicker() {
+    setPicker(null);
+  }
 
   async function run(job, success) {
     if (lock.current) {
@@ -169,9 +171,12 @@ export default function ProformaBols({ rec, onRec, onChanged, lock }) {
             <div className="crm-profile-block-title">بارنامه‌ها <span>({rec.bols.length.toLocaleString('en-US')})</span></div>
             <button type="button" className="crm-btn-primary" onClick={() => setEditor({ bol: null })}><PlusIcon />افزودن بارنامه</button>
           </div>
+          {progress.total > 0 && progress.shipped != null && <div className="crm-badge-row"><span className="crm-status-badge -progress">{progress.shipped.toLocaleString('en-US')} از {progress.total.toLocaleString('en-US')} {unitFa(progress.unit)} حمل شده</span></div>}
         </div>
       )}
-      {rec.bols.map((b) => (
+      {rec.bols.map((b) => {
+        const docs = bolDocState(b);
+        return (
         <div key={b.id} className="crm-profile-block">
           <div className="crm-profile-block-head">
             <div className="crm-profile-block-title">بارنامه <span dir="ltr">{b.number || '—'}</span></div>
@@ -185,19 +190,29 @@ export default function ProformaBols({ rec, onRec, onChanged, lock }) {
             </div>}
           </div>
           <div className="crm-badge-row">
-            <span className="crm-status-badge -progress">{b.status}</span>
+            <span className={`crm-status-badge ${SHIP_BADGES[b.status] || '-progress'}`}>{b.status}</span>
             <span className={`crm-status-badge ${b.saved ? '-success' : '-none'}`}>{b.saved ? 'ذخیره‌شده' : 'باز'}</span>
             {b.transport && <span className="crm-badge">{transportLabel(b.transport)}</span>}
             <span className="crm-badge">بارگیری: {isoDisplay(b.shipped, calendar)}</span>
             <span className="crm-badge">رسیدن: {isoDisplay(b.arrival, calendar)}</span>
             {b.draftSentAt && <span className="crm-badge">درفت ارسال شد: {Utils.formatTs(b.draftSentAt, calendar)}</span>}
             {b.draftApprovedAt && <span className="crm-status-badge -success">درفت تأیید شد · {b.draftApprovedBy}</span>}
-            {b.image && <a className="crm-badge -clickable" href={attachmentUrl(b.image.id)} target="_blank" rel="noreferrer">تصویر بارنامه</a>}
+            {b.quantity != null && <span className="crm-badge">مقدار: {b.quantity.toLocaleString('en-US')} {unitFa(rec.items[0]?.unit)}</span>}
+            <span className={`crm-status-badge ${docs.ci && docs.pl && docs.image ? '-success' : '-warn'}`}>{`فاکتور ${docs.ci ? '✓' : '✗'} · پکینگ ${docs.pl ? '✓' : '✗'} · تصویر بارنامه ${docs.image ? '✓' : '✗'}`}</span>
           </div>
-          {b.draftApprovedAt && <BolImage rec={rec} bol={b} onRec={onRec} onChanged={onChanged} lock={lock} />}
+          <BolDocuments
+            bol={b}
+            ops={ops}
+            onIssue={(doc) => setPicker({ doc, bolId: b.id })}
+            imageSlot={b.draftApprovedAt
+              ? <BolImage rec={rec} bol={b} onRec={onRec} onChanged={onChanged} lock={lock} />
+              : <span className="crm-badge">پس از تأیید درفت بارنامه، بارگذاری تصویر ممکن است</span>}
+          />
         </div>
-      ))}
-      {!rec.bols.length && <div className="crm-empty">بارنامه‌ای ثبت نشده است</div>}
+        );
+      })}
+      {!rec.bols.length && <div className="crm-empty">هنوز بارنامه‌ای ثبت نشده — <button type="button" className="crm-btn-ghost" onClick={() => setEditor({ bol: null })}>ثبت بارنامه</button></div>}
+      {picker && <BolDocForm rec={rec} bolId={picker.bolId} kind={picker.doc} issuers={issuers} onRec={onRec} onClose={closePicker} />}
     </>
   );
 }

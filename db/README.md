@@ -138,20 +138,20 @@ reflects this state** — existing databases need the
 ## Migration history: documents workspace
 
 Added 2026-11-25 for the export-documents workspace (`/documents`). **`schema.sql` already reflects
-this state**. For deployments (production) the canonical script is `production-documents.sql` (guarded, re-runnable; see below), run
+this state**. The first production upgrade script was removed (already applied); a fresh database uses `schema.sql`. The Documents columns must exist
 *before* the new code is deployed (every user query selects `users.access` by name, so without it login fails). Grant access in the Users screen (`scripts/create-user.mjs` has no access flag; new users start as `crm`).
 
 - `users.access` enum `crm|documents|both` (default `crm`) — per-user workspace access; admin/developer always have both.
 - `products.unit`, `products.hs`; `customer_activity.ref` and `reminders.ref` (+ indexes) — link rows to a proforma.
 - New tables: `issuers`, `consignees`, `proformas`, `proforma_items`, `payments`, `bols`, `attachments`
-  (metadata, unique per owner+kind, 2 MB cap; new uploads live on disk under `uploads/documents/<id>` and keep `data` empty, imported files stay in the `MEDIUMBLOB`), `presets`.
+  (metadata; new uploads live on disk under `uploads/documents/<id>` and keep `data` empty, imported files stay in the `MEDIUMBLOB`; the original one-file-per-owner+kind unique key was replaced by the plain index `idx_attachments_owner` in the SPEC-export upgrade below, caps are 2 MB single-kind / 6 MB multi-kind), `presets`.
 - Run-once: the four `ALTER` statements fail on a second run ("Duplicate column name") because MySQL has no
   `ADD COLUMN IF NOT EXISTS`; the `CREATE TABLE IF NOT EXISTS` statements are safe to repeat.
-- `idx_proformas_arrival` (`proformas.arrival`) and `idx_bols_shipped` (`bols.shipped`) serve the dashboard/map queries (both are in `schema.sql` and `production-documents.sql`).
+- `idx_proformas_arrival` (`proformas.arrival`) and `idx_bols_shipped` (`bols.shipped`) serve the dashboard/map queries (both are in `schema.sql`).
 - `payments.recorded_by` and `attachments.created_by` store the immutable `users.id`; display falls back to the raw text for
   legacy/imported rows (a deleted user shows «—»). Ownership checks compare ids.
 - `presets.owner` is `varchar(64)`; the app settings live in one row `id='setting-app'`, `kind='setting'`, `owner=''`,
-  `name='app'`, `body` = JSON `{fx, advDays, balDays, transportModes}` (defaults come from `mergeSettings` when the row is absent).
+  `name='app'`, `body` = JSON `{fx, advDays, balDays, transportModes, receiptRequired, scheduleRule}` (defaults come from `mergeSettings` when the row is absent or a key is missing; `scheduleRule` defaults to OFF).
 - Reserved category `CAT-documents` («اسناد»): products imported from the old app live under it; `loadAllFromDb` hides the category
   and its products from the CRM, and `POST /api/products` with a name that belongs to such a hidden product **takes it over** (the row gets the new id and moves to the chosen CRM category) instead of refusing it.
 - `bols.ci_date` and `bols.pl_date` (date, nullable): stored dates of the commercial invoice and packing list; an existing database that
@@ -159,17 +159,22 @@ this state**. For deployments (production) the canonical script is `production-d
   `presets.owner` is `varchar(64)` (earlier version: 32): `ALTER TABLE presets MODIFY owner varchar(64) NOT NULL DEFAULT '';`.
 - Purely additive; existing columns, tables and the CRM code paths are untouched (a missing `access` value reads as `crm`).
 
-**Rollback:** use `production-documents-rollback.sql` (see below); do not hand-write the drops. Redeploy the **previous build first**, then run the file with a verified backup (one submission). It deactivates documents-only users (`access='documents'`, not admin/developer; re-enable by hand if wanted), drops the documents tables children-first, deletes the `ref` reminders/comments, the `proforma` notifications, the Documents-channel chat (`company_key='#documents'` messages and their `#documents` mention notifications — an older build has no channel filter and would show them in the CRM messenger; other chat messages only lose their proforma link) and the `CAT-documents` products and category, then drops the `ref`, `unit`/`hs` and `access` columns.
 
 ### Production scripts (phpMyAdmin)
 
-- `production-documents.sql` — the whole documents schema as it finally stands, for a production DB: read-only
-  pre-checks (version, database name, `max_allowed_packet`, collations, what already exists), `CREATE TABLE IF NOT EXISTS`,
-  every `ALTER` guarded through `information_schema` (re-runnable after a partial failure), then verification queries with the expected
-  result next to each. Run it in **one** phpMyAdmin submission (it uses a session variable) with a backup taken first, and deploy the code only after the verification matches.
 - Saved-copy tables (`generated_docs`, `generated_doc_views`) live in `schema.sql`; a database created before them needs just those two `CREATE TABLE IF NOT EXISTS` statements. Production got them on 2026-12-02, along with two one-off data fixes (the 45 imported proformas moved ADMONT → SUNPRO, one payment date corrected) whose scripts were removed after running; they are data, not schema, so `schema.sql` carries nothing for them. Rollback of the copies = drop the two tables and delete `uploads/documents/gen-*` by hand.
-- `production-documents-rollback.sql` — **destroys all Documents data** (redeploy the previous build first; deactivates documents-only users before dropping `users.access`): drops the documents tables, deletes the `ref` reminders/comments, the
-  `proforma` notifications and the products under `CAT-documents` plus that category, then drops `users.access`, `products.unit/hs` and the `ref` columns. Backup first; one submission.
+
+### SPEC-export upgrade (products, per-BOL documents, CI/PL forms, payment schedule)
+
+`schema.sql` mirrors it. For a production database that already has the Documents workspace, the upgrade is **one guarded, re-runnable, additive MySQL 5.7 script** (every `ALTER` is checked through `information_schema`; `db/production-spec-export.sql`; run it in ONE phpMyAdmin submission). **Precondition:** the Documents tables already exist — its first result row reads `ok`, else `ERROR: Documents tables missing` and you stop. It adds:
+
+- `products`: `description`, `manufacturer`, `origin`, `packing`, `active`.
+- `attachments`: `kind` enum widened (`ci`, `pl`, `coo`, `insurance`, `inspection`, `other` besides logo/stamp/receipt/approved/bol), `mime` `varchar(100)`, `deleted_at`/`deleted_by` (soft delete), the unique key `uq_attachments_owner_kind` dropped and `idx_attachments_owner` added.
+- `bols`: `quantity`, `docs` (JSON, the editable CI/PL forms), indexes on `ci_no` and `pl_no`.
+- `consignees`: `phone`, `commercial_code`; `proformas`: `consignee_phone`, `consignee_commercial_code`.
+- `payments.instalment_id` (+ index) and the new table `proforma_dues` (one row per instalment × BOL, FK to `proformas` `ON DELETE CASCADE`; rewritten by the app, read by the overdue rule when `scheduleRule` is ON).
+
+Its last queries verify the counts; its commented tail is a lossless-for-old-data rollback. Adding the schema changes nothing in behaviour: the new overdue rule stays OFF (`presets` setting `scheduleRule`) until the owner has reviewed `npm run db:schedule-report`, run `npm run db:schedule-backfill -- --apply` and switched it on in the settings modal — see `../SERVER_CONFIG.md` «Deployment stages» for the order (backup → migration → deploy → reports → owner review → backfill → switch on).
 
 ### Local `max_allowed_packet`
 

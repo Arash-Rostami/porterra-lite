@@ -59,6 +59,9 @@ sees a chooser on `/` and a section switcher in the header.
 |---|---|
 | `npm run dev` / `build` / `start` / `lint` | Standard Next.js scripts. |
 | `npm run db:create-user -- --email … --password … --displayName … --role …` | Create a login (`scripts/create-user.mjs`). |
+| `npm run db:schedule-report` | Read-only: who becomes/stops being overdue under the payment-schedule rule (`scripts/schedule-report.mjs`). |
+| `npm run db:schedule-backfill [-- --apply]` | Builds payment schedules, links payments and fills `proforma_dues` for existing cases; a **dry-run unless `--apply`** (`scripts/schedule-backfill.mjs`). |
+| `npm run db:product-report` | Read-only: product-name merge / missing-HS / duplicate report (`scripts/product-report.mjs`). |
 | `npm test` | `node --test tests/` — documents rules, file storage and palettes always; the SQL parity test runs only with `DOCS_DB_TEST=1` (local MySQL, needs `--env-file=.env.local`, see `db/README.md`). |
 
 ## Environment variables
@@ -71,6 +74,7 @@ All local dev config lives in `.env.local` (gitignored — copy it from
 | `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` | DB connection (`src/lib/db.js`). Defaults in `.env.local.example` match `docker-compose.yml` exactly. |
 | `ENCRYPTION_KEY` | Base64, 32 bytes. AES-256-GCM key for password storage + session cookies. Generate your own: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. **Never share or commit this** — combined with DB access it decrypts every stored password. |
 | `MYSQL_SSL` | Production only — leave blank for local/Docker. See `SERVER_CONFIG.md`. |
+| `DB_POOL` | Optional. MySQL connection-pool size; default `10` (invalid or negative values fall back to 10). |
 | `DOCS_UPLOAD_DIR` | Optional. Folder for Documents uploads (logos, stamps, receipts, BOL images); default `uploads` in the app folder (files go to `uploads/documents/`). In production this must be a **permanent path** in the PaaS and is backed up together with the database — see `SERVER_CONFIG.md`. |
 
 Production env vars (Chabokan deployment) are documented separately in

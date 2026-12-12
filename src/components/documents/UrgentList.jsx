@@ -13,6 +13,8 @@ const REASON_OPTS = [
   { value: 'arrival', label: 'رسیدن' },
   { value: 'soon', label: 'نزدیک رسیدن' },
   { value: 'draft', label: 'پیش‌نویس بارنامه' },
+  { value: 'shipLate', label: 'تأخیر محموله' },
+  { value: 'arrBal', label: 'رسیده با مانده' },
 ];
 const REASON_TESTS = {
   rejected: (u) => u.rejected,
@@ -20,6 +22,8 @@ const REASON_TESTS = {
   arrival: (u) => u.arrDue,
   soon: (u) => u.soon > 0,
   draft: (u) => u.draft > 0,
+  shipLate: (u) => u.shipLate,
+  arrBal: (u) => u.arrBal,
 };
 
 function reasonsOf(u) {
@@ -29,6 +33,8 @@ function reasonsOf(u) {
     u.arrDue && 'رسیدن',
     u.soon > 0 && 'نزدیک رسیدن',
     u.draft > 0 && 'پیش‌نویس بارنامه در انتظار تأیید',
+    u.shipLate && 'تأخیر محموله',
+    u.arrBal && 'رسیده با مانده',
   ].filter(Boolean);
 }
 
