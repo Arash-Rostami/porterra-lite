@@ -294,7 +294,10 @@ export default function ProformaPayments({ rec, user, onRec, onChanged, pay, set
             {p.method && <span className="crm-badge">{p.method}</span>}
             {p.note && <span className="crm-badge">{p.note}</span>}
             <span className="crm-badge">ثبت: {p.recordedByName || '—'}</span>
-            {p.receipt && <a className="crm-badge -clickable" href={attachmentUrl(p.receipt.id)} target="_blank" rel="noreferrer">فیش پرداخت</a>}
+            {p.receipt && <>
+              <a className="crm-badge -clickable" href={attachmentUrl(p.receipt.id)} target="_blank" rel="noreferrer">فیش پرداخت</a>
+              <a className="crm-badge -clickable" href={attachmentUrl(p.receipt.id)} download={p.receipt.name}>دانلود فیش</a>
+            </>}
             {!p.receipt && required && <span className="crm-badge">بدون فیش</span>}
           </div>
           {live && hasSchedule && !(rec.paymentSchedule || []).some((i) => i.id === p.instalmentId) && canAllocatePayment(user, p) && (

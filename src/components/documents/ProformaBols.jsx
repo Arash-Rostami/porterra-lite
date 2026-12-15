@@ -159,7 +159,7 @@ export default function ProformaBols({ rec, issuers, onRec, onChanged, lock }) {
 
   const act = (b, action, success) => run(() => updateBolAction(rec.id, b.id, { action }), success);
 
-  if (!live) return <div className="crm-empty">ثبت بارنامه پس از تأیید پیش‌فاکتور ممکن است</div>;
+  if (rec.status !== 'approved') return <div className="crm-empty">ثبت بارنامه پس از تأیید پیش‌فاکتور ممکن است</div>;
 
   return (
     <>
@@ -169,7 +169,7 @@ export default function ProformaBols({ rec, issuers, onRec, onChanged, lock }) {
         <div className="crm-profile-block -notop">
           <div className="crm-profile-block-head">
             <div className="crm-profile-block-title">بارنامه‌ها <span>({rec.bols.length.toLocaleString('en-US')})</span></div>
-            <button type="button" className="crm-btn-primary" onClick={() => setEditor({ bol: null })}><PlusIcon />افزودن بارنامه</button>
+            {live && <button type="button" className="crm-btn-primary" onClick={() => setEditor({ bol: null })}><PlusIcon />افزودن بارنامه</button>}
           </div>
           {progress.total > 0 && progress.shipped != null && <div className="crm-badge-row"><span className="crm-status-badge -progress">{progress.shipped.toLocaleString('en-US')} از {progress.total.toLocaleString('en-US')} {unitFa(progress.unit)} حمل شده</span></div>}
         </div>
@@ -180,7 +180,7 @@ export default function ProformaBols({ rec, issuers, onRec, onChanged, lock }) {
         <div key={b.id} className="crm-profile-block">
           <div className="crm-profile-block-head">
             <div className="crm-profile-block-title">بارنامه <span dir="ltr">{b.number || '—'}</span></div>
-            {!(editor && editor.bol && editor.bol.id === b.id) && <div className="crm-table-actions">
+            {live && !(editor && editor.bol && editor.bol.id === b.id) && <div className="crm-table-actions">
               {!b.saved && <button type="button" className="crm-edit-btn" onClick={() => setEditor({ bol: b })}><PencilIcon />ویرایش</button>}
               {!b.saved && <button type="button" className="crm-btn-primary" onClick={() => act(b, 'save', 'بارنامه ذخیره شد')}><CheckIcon />ذخیره</button>}
               {b.saved && <button type="button" className="crm-btn-ghost" onClick={() => act(b, 'reopen', 'بارنامه برای ویرایش باز شد')}><PencilIcon />باز کردن برای ویرایش</button>}
@@ -202,16 +202,16 @@ export default function ProformaBols({ rec, issuers, onRec, onChanged, lock }) {
           </div>
           <BolDocuments
             bol={b}
-            ops={ops}
-            onIssue={(doc) => setPicker({ doc, bolId: b.id })}
-            imageSlot={b.draftApprovedAt
+            ops={live ? ops : { ...ops, remove: undefined }}
+            onIssue={live ? (doc) => setPicker({ doc, bolId: b.id }) : undefined}
+            imageSlot={b.draftApprovedAt || b.image
               ? <BolImage rec={rec} bol={b} onRec={onRec} onChanged={onChanged} lock={lock} />
               : <span className="crm-badge">پس از تأیید درفت بارنامه، بارگذاری تصویر ممکن است</span>}
           />
         </div>
         );
       })}
-      {!rec.bols.length && <div className="crm-empty">هنوز بارنامه‌ای ثبت نشده — <button type="button" className="crm-btn-ghost" onClick={() => setEditor({ bol: null })}>ثبت بارنامه</button></div>}
+      {!rec.bols.length && <div className="crm-empty">هنوز بارنامه‌ای ثبت نشده{live && <> — <button type="button" className="crm-btn-ghost" onClick={() => setEditor({ bol: null })}>ثبت بارنامه</button></>}</div>}
       {picker && <BolDocForm rec={rec} bolId={picker.bolId} kind={picker.doc} issuers={issuers} onRec={onRec} onClose={closePicker} />}
     </>
   );

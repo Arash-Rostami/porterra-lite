@@ -50,7 +50,7 @@ export default function DocumentPicker({ rec, onRec, onClose, initialDoc = 'pi',
       title="اسناد پیش‌فاکتور"
       width="3xl"
       actions={<>
-        <a className="crm-btn-primary" href={href} target="_blank" rel="noopener" onClick={go}>{type.field ? <DocumentIcon /> : <SearchIcon />}{type.field ? 'باز کردن فرم' : 'نمایش سند'}</a>
+        {!rec.cancelled && <a className="crm-btn-primary" href={href} target="_blank" rel="noopener" onClick={go}>{type.field ? <DocumentIcon /> : <SearchIcon />}{type.field ? 'باز کردن فرم' : 'نمایش سند'}</a>}
         <button type="button" className="crm-btn-ghost" onClick={onClose}><XCircleIcon />بستن</button>
       </>}
     >

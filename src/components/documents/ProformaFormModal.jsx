@@ -578,7 +578,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
           <div className="crm-profile-block-head">
             <div className="crm-profile-block-title">پیش‌فاکتور <span dir="ltr">{rec.number}</span></div>
             <div className="crm-table-actions">
-              {!rec.cancelled && <button type="button" className="crm-btn-ghost" onClick={() => setDocs(true)}><DownloadIcon />چاپ / صدور اسناد</button>}
+              <button type="button" className="crm-btn-ghost" onClick={() => setDocs(true)}><DownloadIcon />چاپ / صدور اسناد</button>
               {canApprove && <button type="button" className="crm-btn-primary" onClick={approve} disabled={busy}><CheckIcon />تأیید</button>}
               {canApprove && rec.status === 'pending' && <button type="button" className="crm-btn-ghost" onClick={() => setReason('reject')}><XCircleIcon />رد</button>}
               {canDelete && <span className="crm-header-divider" />}
@@ -596,7 +596,7 @@ function ProformaModalBody({ rec, onRec, issuers, experts, onChanged, onClose: c
             {rec.decidedBy && <span className="crm-badge">تصمیم: {rec.decidedBy}</span>}
           </div>
           {rec.status === 'rejected' && rec.rejectReason && <div className="crm-dup-warning -show">علت: {rec.rejectReason}</div>}
-          {rec.status === 'approved' && !rec.cancelled && (
+          {rec.status === 'approved' && (
             <AttachmentField key={fieldKey} label="تصویر پیش‌فاکتور تأییدشده (مهر / امضای مشتری)" current={rec.approvedImage} onChange={changeApproved} />
           )}
         </div>

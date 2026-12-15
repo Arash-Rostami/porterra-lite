@@ -38,7 +38,7 @@ export default function BolDocuments({ bol, ops, onIssue, imageSlot }) {
           <div key={k} className="crm-history-item">
             <div className="crm-history-item-top">
               <span>{label} <Mark ok={state[k]} />{copies > 0 && <> <span className="crm-badge">{copies.toLocaleString('en-US')} نسخه صادرشده</span></>}</span>
-              <button type="button" className="crm-btn-ghost" onClick={() => onIssue(k)}><DocumentIcon />صدور از سیستم</button>
+              {onIssue && <button type="button" className="crm-btn-ghost" onClick={() => onIssue(k)}><DocumentIcon />صدور از سیستم</button>}
             </div>
             <FileList files={files.filter((f) => f.kind === k)} ops={ops} />
             <Uploader owner="bol" ownerId={bol.id} kind={k} ops={ops} />

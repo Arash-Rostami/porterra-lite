@@ -29,7 +29,8 @@ export async function issuePdf({ node, filename, proformaId, doc, bolId, updated
       return null;
     }
     if (docs) {
-      toast(cleanErr(err, 'صدور سند ناموفق بود'));
+      toast(`${cleanErr(err, 'صدور سند ناموفق بود')} — فایل دانلود شد اما در سامانه ذخیره نشد`);
+      built.save(filename);
       return null;
     }
     toast(message.includes(COPY_CAP_MESSAGE) ? 'سقف نسخه‌های ذخیره‌شده پر شده است؛ فایل فقط دانلود شد و در سامانه ذخیره نشد' : 'فایل دانلود شد اما در سامانه ذخیره نشد؛ بعداً دوباره امتحان کنید');

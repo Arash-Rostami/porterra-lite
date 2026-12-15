@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { UploadIcon, TrashIcon } from '../ui/Icon.jsx';
+import { DownloadIcon, SearchIcon, TrashIcon, UploadIcon } from '../ui/Icon.jsx';
 import { toast } from '../ui/Toast.jsx';
 import { attachmentUrl } from '../../lib/documents/api.js';
 
@@ -89,7 +89,7 @@ export default function AttachmentField({ label, current, onChange, onBusy, span
     onChange(current ? null : undefined);
   }
 
-  const kept = !removed && current ? current : null;
+  const kept = !removed && current && !pending ? current : null;
   const name = pending ? pending.name : kept?.name;
   const preview = pending ? pending.url : (kept && kept.mime.startsWith('image/') ? attachmentUrl(kept.id) : null);
 
@@ -98,8 +98,14 @@ export default function AttachmentField({ label, current, onChange, onBusy, span
       <label>{label}</label>
       <div className={`crm-attach${drag ? ' -drag' : ''}`} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
         <input ref={inputRef} type="file" accept={accept} className="crm-attach-input" tabIndex={-1} onChange={pick} />
-        {preview && <img src={preview} alt={label} className="crm-attach-preview" />}
+        {preview && (kept ? <a href={attachmentUrl(kept.id)} target="_blank" rel="noopener" title="مشاهده"><img src={preview} alt={label} className="crm-attach-preview" /></a> : <img src={preview} alt={label} className="crm-attach-preview" />)}
         {name && <span className="crm-badge crm-attach-name" dir="ltr">{name}</span>}
+        {kept && (
+          <span className="crm-table-actions">
+            <a className="crm-btn-ghost" href={attachmentUrl(kept.id)} target="_blank" rel="noopener"><SearchIcon />مشاهده</a>
+            <a className="crm-btn-ghost" href={attachmentUrl(kept.id)} download={kept.name}><DownloadIcon />دانلود</a>
+          </span>
+        )}
         <button type="button" className="crm-btn-ghost" onClick={() => inputRef.current.click()}><UploadIcon />{name ? 'جایگزینی' : 'انتخاب فایل'}</button>
         {name && <button type="button" className="crm-delete-btn" title="حذف" aria-label="حذف" onClick={clear}><TrashIcon /></button>}
       </div>
